@@ -755,6 +755,23 @@ async def test_openai_stream_maps_summary_and_keeps_encrypted_items_private() ->
         ]
         == "encrypted-secret"
     )
+    state = ProviderContinuationState.model_validate(
+        events[-1].private_data["provider_continuation_state"]
+    )
+    request = model_request(ProviderName.OPENAI).model_copy(
+        update={"provider_continuation_state": state}
+    )
+    assert provider._build_payload(request, stream=True)["input"][0] == {
+        "id": "rs-1",
+        "type": "reasoning",
+        "encrypted_content": "encrypted-secret",
+        "summary": [{"type": "summary_text", "text": "checked constraints"}],
+    }
+    legacy_state = state.model_copy(update={"encrypted_reasoning_items": [
+        {"id": "rs-legacy", "type": "reasoning", "encrypted_content": "legacy-secret"}
+    ]})
+    legacy_request = request.model_copy(update={"provider_continuation_state": legacy_state})
+    assert provider._build_payload(legacy_request, stream=True)["input"][0]["summary"] == []
 
 
 async def test_openai_encrypted_reasoning_without_summary_emits_status_only() -> None:

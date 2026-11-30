@@ -255,7 +255,9 @@ class OpenAIResponsesProvider:
             and continuation_state.kind
             is ProviderContinuationKind.OPENAI_ENCRYPTED_ITEMS
         ):
-            input_items.extend(continuation_state.encrypted_reasoning_items)
+            input_items.extend(
+                self._reasoning_items_for_replay(continuation_state)
+            )
         for message in request.messages:
             if message.role is MessageRole.TOOL:
                 input_items.append(
@@ -271,7 +273,7 @@ class OpenAIResponsesProvider:
                     state
                     and state.kind is ProviderContinuationKind.OPENAI_ENCRYPTED_ITEMS
                 ):
-                    input_items.extend(state.encrypted_reasoning_items)
+                    input_items.extend(self._reasoning_items_for_replay(state))
                 if message.content:
                     input_items.append(
                         {
@@ -398,6 +400,7 @@ class OpenAIResponsesProvider:
                             "id": item.get("id"),
                             "type": "reasoning",
                             "encrypted_content": encrypted_content,
+                            "summary": item.get("summary") or [],
                         }
                     )
         text = "".join(text_parts) or None
@@ -496,6 +499,11 @@ class OpenAIResponsesProvider:
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
         }
+
+    @staticmethod
+    def _reasoning_items_for_replay(state: ProviderContinuationState) -> list[dict[str, Any]]:
+        """Supply the required summary list when replaying older saved items."""
+        return [{"summary": [], **item} for item in state.encrypted_reasoning_items]
 
     def _sanitize_raw_response(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Remove encrypted continuation material from the ordinary audit payload."""
