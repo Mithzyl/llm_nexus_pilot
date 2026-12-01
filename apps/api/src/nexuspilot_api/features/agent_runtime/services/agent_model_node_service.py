@@ -408,6 +408,7 @@ class AgentModelNodeService:
         tool_definitions: list[ToolDefinition] | None = None,
         tool_versions: dict[str, str] | None = None,
         continuation_attempt_id: str | None = None,
+        caller_objective: bool = False,
         output_repair: bool = False,
         runtime_source_paths: tuple[tuple[str, ...], ...] | None = None,
     ) -> ResponsesResult:
@@ -505,7 +506,10 @@ class AgentModelNodeService:
             provider_model_input["authorized_claim_sources"] = await WorkerEvidenceService(
                 self.model_invocation_service.db_session, self.model_invocation_service.storage
             ).for_node(node)
-        serialized_model_input = serialize_agent_generated_json(provider_model_input)
+        source_input = RuntimeSourceInput.for_node_input(
+            provider_model_input, runtime_source_paths or (), caller_objective=caller_objective
+        )
+        serialized_model_input = source_input.serialized_input
         output_schema = (
             None
             if plain_output or prompted_json or tool_round
@@ -643,10 +647,7 @@ class AgentModelNodeService:
                 tool_history_before_input=output_repair,
                 **(
                     {
-                        "runtime_source_input": RuntimeSourceInput(
-                            provider_model_input,
-                            runtime_source_paths,
-                        )
+                        "runtime_source_input": source_input
                     }
                     if runtime_source_paths is not None
                     else {}

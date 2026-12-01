@@ -819,6 +819,7 @@ class GeneralAgentOrchestrator(ModelOnlyWorkflowOrchestrator):
                 ),
                 model_output=None,
                 model_input=values,
+                caller_objective=caller_mode,
                 runtime_source_paths=tuple(
                     (key,) for key in ("original_sources", "review_sources") if key in values
                 ),

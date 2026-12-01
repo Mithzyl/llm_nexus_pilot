@@ -21,11 +21,32 @@ class RuntimeSourceInput:
 
     values: dict
     source_paths: tuple[tuple[str, ...], ...]
+    preserve_field_order: bool = False
+
+    @classmethod
+    def for_node_input(
+        cls, values: dict, paths: tuple[tuple[str, ...], ...], *, caller_objective: bool
+    ) -> "RuntimeSourceInput":
+        """Embed a caller's JSON object once, preserving its prefix order and server-owned envelope."""
+        objective = values.get("objective")
+        if caller_objective and isinstance(objective, str) and objective.lstrip().startswith("{"):
+            try:
+                structured = json.loads(objective)
+                # Escaped lone surrogates and non-finite numbers must stay literal caller text.
+                json.dumps(structured, ensure_ascii=False, allow_nan=False).encode("utf-8")
+            except (ValueError, RecursionError):
+                pass  # Free-form objectives, including malformed JSON, remain usable as text.
+            else:
+                return cls({**values, "objective": structured}, paths, preserve_field_order=True)
+        return cls(values, paths)
 
     @property
     def serialized_input(self) -> str:
         """Use the same canonical serialization as Agent node input construction."""
-        return json.dumps(self.values, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        return json.dumps(
+            self.values, ensure_ascii=False, sort_keys=not self.preserve_field_order,
+            separators=(",", ":"),
+        )
 
 
 def build_effective_request_audit(

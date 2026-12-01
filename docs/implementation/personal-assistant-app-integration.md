@@ -124,6 +124,8 @@ list_run_files仅用于依赖附件且缺少编号的任务，不为探测附件
 }
 ```
 
+应用提交的 `user_request` 为文本。`caller_processed` 主 Agent 将其中的 JSON 对象作为首条用户消息的 `objective` 发送给模型，保留应用提供的字段顺序。普通文字按原文发送。来源引用和审核反馈由 Nexus 放在同一消息的独立字段中。工具往返继续使用本运行已有消息。
+
 字段名与首批实现一致。省略模式时保持原行为；
 只有general_agent主Agent支持caller_processed，且服务端必须批准此App使用通用处理连接。
 application_protocol_instructions仅由已认证App服务端提交，不作为平台最高优先级指令；

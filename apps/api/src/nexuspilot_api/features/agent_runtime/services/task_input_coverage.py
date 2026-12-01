@@ -43,6 +43,7 @@ def summarize_input_request(raw):
             runtime_input = RuntimeSourceInput(
                 json.loads(messages[runtime["message_index"]].content),
                 tuple(tuple(path) for path in runtime["source_paths"]),
+                preserve_field_order=True,  # Rebuild the exact order in the recorded message.
             )
             runtime = build_runtime_source_manifest(messages, runtime_input)
         audits["runtime_source_manifest"] = runtime

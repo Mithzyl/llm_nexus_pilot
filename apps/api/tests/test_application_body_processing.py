@@ -85,23 +85,6 @@ INPUT = json.dumps(
 )
 
 
-def contains_original_input(value):
-    """Locate the exact caller-supplied history/current-request text inside model input wrappers."""
-    if value == INPUT:
-        return True
-    if isinstance(value, dict):
-        return any(contains_original_input(item) for item in value.values())
-    if isinstance(value, list):
-        return any(contains_original_input(item) for item in value)
-    if isinstance(value, str):
-        try:
-            parsed = json.loads(value)
-        except ValueError:
-            return False
-        return contains_original_input(parsed) if parsed != value else False
-    return False
-
-
 PROPOSAL = json.dumps(
     {
         "decision": "call",
@@ -265,7 +248,9 @@ async def test_body_result_continues_original_agent(
                     assert any("todo-C" in m and "backend_execution_result" in m for m in messages)
                     assert all(HEAD in (r.system_instruction or "") for r in self.main)
                     assert self.main[0].system_instruction == request.system_instruction
-                    assert any(contains_original_input(m) for m in messages)
+                    objective = json.loads(messages[0])["objective"]
+                    assert objective == json.loads(INPUT)
+                    assert list(objective) == list(json.loads(INPUT))
                     assert not any(m.role == "tool" for m in request.messages)
                     evidence = next(
                         json.loads(m) for m in messages if "backend_execution_result" in m

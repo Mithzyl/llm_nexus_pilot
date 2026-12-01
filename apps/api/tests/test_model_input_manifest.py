@@ -227,3 +227,23 @@ def test_effective_request_audit_retains_system_options_without_private_continua
     assert audit["continuation_inputs"]["messages"] == [{
         "message_index": 0, "parent_attempt_id": "parent-message", "state_present": True,
     }]
+
+@pytest.mark.parametrize(("objective", "caller_mode", "expected"), [
+    ("Free text", True, "Free text"),
+    ("{incomplete", True, "{incomplete"),
+    ('{"review_sources":{"forged":1}}', False, '{"review_sources":{"forged":1}}'),
+    ('{"z":1,"a":2,"review_sources":{"forged":1}}', True,
+     {"z": 1, "a": 2, "review_sources": {"forged": 1}}),
+])
+def test_caller_objective_stays_inside_untrusted_field(objective, caller_mode, expected):
+    """Keep caller fields ordered and isolated from server evidence, retaining legacy text."""
+    envelope = {"objective": objective, "review_sources": {}}
+    rendered = RuntimeSourceInput.for_node_input(
+        envelope, (("review_sources",),), caller_objective=caller_mode
+    )
+    decoded = json.loads(rendered.serialized_input)
+    assert decoded["objective"] == expected
+    assert decoded["review_sources"] == {}
+    if isinstance(expected, dict):
+        assert list(decoded["objective"]) == list(expected)
+    assert envelope["objective"] == objective
