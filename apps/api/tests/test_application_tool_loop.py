@@ -49,7 +49,7 @@ def app_headers(app_id="retail", user="u1"):
 async def test_app_uses_server_model_and_keeps_it_on_replay(
     client, configured_application, monkeypatch, test_database_session_factory
 ):
-    """Run with the authenticated App default and reuse the first binding after it changes."""
+    """Use App model and reasoning defaults, and replay the first resolved request."""
     from pydantic import SecretStr
     from sqlalchemy import select
 
@@ -73,6 +73,7 @@ async def test_app_uses_server_model_and_keeps_it_on_replay(
     assert provider.requests == []
 
     config[app_id]["workflow_role_bindings"] = initial_bindings
+    config[app_id]["workflow_reasoning"] = {"effort": "high"}
     monkeypatch.setattr(settings, "app_tools_json", SecretStr(json.dumps(config)))
     first = await client.post(path, headers=headers, json=payload)
     assert first.status_code == 201, first.text
@@ -84,10 +85,13 @@ async def test_app_uses_server_model_and_keeps_it_on_replay(
         assert workflow.role_bindings_json["controller"]["model"] == (
             initial_bindings["controller"]["model"]
         )
+        assert workflow.request_json["reasoning"] == {"enabled": True, "effort": "high"}
     calls = len(provider.requests)
     assert calls == 1
+    assert provider.requests[0].reasoning.effort.value == "high"
 
     config[app_id]["workflow_role_bindings"]["controller"]["model"] = "changed-model"
+    config[app_id]["workflow_reasoning"] = {"effort": "low"}
     monkeypatch.setattr(settings, "app_tools_json", SecretStr(json.dumps(config)))
     replay = await client.post(path, headers=headers, json=payload)
     assert replay.status_code == 200, replay.text

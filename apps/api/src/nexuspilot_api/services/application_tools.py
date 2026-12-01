@@ -3,6 +3,7 @@
 import json
 from datetime import date
 
+from nexuspilot_models.contracts import ReasoningConfiguration
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from nexuspilot_api.core.config import get_settings
@@ -126,6 +127,7 @@ class ApplicationToolConfiguration(BaseModel):
     operations: dict[str, str]
     response_processing_path: str | None = None
     workflow_role_bindings: AgentRoleBindings | None = None
+    workflow_reasoning: ReasoningConfiguration | None = None
     allow_local_http: bool = False
     login_redirect_uris: list[str] = Field(default_factory=list, max_length=10)
 

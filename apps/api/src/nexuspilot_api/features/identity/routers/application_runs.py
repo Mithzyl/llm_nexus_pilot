@@ -216,25 +216,34 @@ async def post_application_workflow(
     response: Response,
     service: AgentWorkflowExecutionServiceDependency,
 ):
-    """Resolve an App's model bindings before entering the shared execution and replay path."""
+    """Resolve model and reasoning defaults while preserving their saved values on replay."""
     bindings = payload.role_bindings
+    reasoning = payload.reasoning
     if bindings is None:
         saved = await db.scalar(
-            select(LlmAgentWorkflowExecution.role_bindings_json).where(
+            select(LlmAgentWorkflowExecution).where(
                 LlmAgentWorkflowExecution.run_id == run_id,
                 LlmAgentWorkflowExecution.idempotency_key == payload.idempotency_key,
             )
         )
-        # Replaying the same run must keep the binding validated at its first submission.
-        bindings = (
-            saved if saved is not None
-            else application_tool_configurations()[identity.application_id].workflow_role_bindings
-        )
+        if saved is None:
+            defaults = application_tool_configurations()[identity.application_id]
+            bindings = defaults.workflow_role_bindings
+            if reasoning is None:
+                reasoning = defaults.workflow_reasoning
+        else:
+            bindings = saved.role_bindings_json
+            if reasoning is None:
+                reasoning = saved.request_json.get("reasoning")
         if bindings is None:
             raise HTTPException(422, "No default workflow model configured for this application")
     try:
         resolved = AgentWorkflowCreate.model_validate(
-            {**payload.model_dump(exclude={"role_bindings"}), "role_bindings": bindings}
+            {
+                **payload.model_dump(exclude={"role_bindings", "reasoning"}),
+                "role_bindings": bindings,
+                "reasoning": reasoning,
+            }
         )
     except ValidationError as exc:
         raise HTTPException(
