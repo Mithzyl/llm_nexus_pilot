@@ -1,0 +1,162 @@
+{
+  "date": "2026-11-09",
+  "code_commit": "fafe1c857e00399afdf43bcc830053ab852782a9",
+  "scope": "Focused P0/P1 current-state verification; not completion of the whole goal",
+  "provider_calls": 0,
+  "tests": {
+    "command": "apps/api/.venv/bin/python -m pytest -c apps/api/pyproject.toml apps/api/tests/test_user_interaction_execution.py apps/api/tests/test_quick_response_submission.py apps/api/tests/test_linked_memory_sharing.py apps/api/tests/test_linked_user_instructions.py apps/api/tests/test_prompt_scenes.py apps/api/tests/test_account_linking.py apps/api/tests/test_application_sso.py apps/api/tests/test_mcp_management.py -q",
+    "initial": "12 passed, 1 failed: missing cl100k_base tokenizer cache and blocked dependency download, not an assertion failure",
+    "retry_command": "apps/api/.venv/bin/python -m pytest -c apps/api/pyproject.toml 'apps/api/tests/test_user_interaction_execution.py::test_execution_waits_and_resumes_same_human_call[quick-never]' -q",
+    "retry": "1 passed after downloading the public tokenizer dependency",
+    "environment": "SQLite test fixtures, in-memory body storage, fixed model responses; no provider HTTP requests"
+  },
+  "browser": {
+    "database": "identity_acceptance_6cde3df53370",
+    "migration": "20261105_0052",
+    "environment": "Real local MySQL, existing MinIO, isolated API18011/Web3117/Worker, local HTTP MCP fixture; Chromium",
+    "checks": [
+      {"name": "synthetic_user_login", "result": "passed"},
+      {"name": "approved_mcp_visible", "result": "passed"},
+      {"name": "explicit_http_discovery", "result": "passed"},
+      {"name": "disable_save_full_reload", "result": "passed", "note": "Disabled text and unchecked connection restored; discovery status intentionally reset when settings change"}
+    ],
+    "screenshot": "output/playwright/mcp-management-refresh-20261109.png",
+    "observations": ["Next.js development indicator intercepted sidebar Settings click; top Settings entry worked", "One stale browser reference was refreshed after discovery; not a product failure"],
+    "not_verified": ["External MCP execution/cancellation", "Current-build P0 browser fault matrix", "Current-build dual-App login/memory flow", "MinIO persistence in this MCP management path"]
+  },
+  "assistant_read_only": {
+    "commit": "c6633315",
+    "implemented_in_code": ["memory history forwarding and UI", "automatic memory write receipts and undo"],
+    "remaining": ["candidate confirmation button absent", "409 handler clears editing draft"],
+    "note": "No Assistant files changed; code inspection is not browser acceptance"
+  },
+  "p0_browser_recovery": {
+    "database": "identity_acceptance_22027fba42b0",
+    "migration": "20261105_0052",
+    "environment": "Real MySQL/MinIO, API18011/Web3117, independent fixed-model Worker, Chromium; 6 second model stream delay",
+    "launch_command": "PYTHONPATH=apps/api/src:packages/models/src NEXUS_FIXTURE_DELAY_SECONDS=6 apps/api/.venv/bin/python deployments/verification/serve_identity_memory_fixture.py --mcp --worker --crash-after-tool",
+    "session_id": "103997c6-b17b-4394-8729-2d24b885f891",
+    "checks": [
+      {
+        "name": "committed_session_response_loss_two_tabs_and_worker_crash",
+        "result": "passed",
+        "method": "Forward actual session POST then abort its committed response; reload and open a second tab; Worker exits after tool commit and its supervisor restarts it; await natural lease expiry",
+        "run_id": "f61a435b-1952-421e-ba99-620a35bac515",
+        "terminal": "COMPLETED",
+        "worker_pids": [12615, 14099],
+        "lease_version": 2,
+        "model_attempts": 2,
+        "completed_query_memory_calls": 1,
+        "assistant_messages": 1,
+        "two_tabs_show_reply": true,
+        "reply_survives_reload": true
+      },
+      {
+        "name": "refresh_then_stop_inflight_quick_response",
+        "result": "passed",
+        "run_id": "87aa1be4-66a5-47ef-9d7e-b6864ad3237f",
+        "method": "Observe STARTED Attempt via real Run API, reload page and click stop",
+        "terminal": "CANCELLED",
+        "model_attempts": 1,
+        "attempt_status": "OUTCOME_UNKNOWN",
+        "assistant_messages": 0
+      },
+      {
+        "name": "quick_input_refresh_reply_resume",
+        "result": "passed",
+        "run_id": "f56f41b0-1bbf-4f18-a70e-9f170d209ff6",
+        "terminal": "COMPLETED",
+        "model_attempts": 2,
+        "completed_request_user_input_calls": 1,
+        "interaction_status": "resolved",
+        "interaction_version": 2,
+        "assistant_messages": 1
+      },
+      {
+        "name": "agent_approval_refresh_resume_with_review",
+        "result": "passed",
+        "run_id": "5fc8b24b-9c26-4e59-bfe4-cc0e9c67ed64",
+        "workflow_id": "af48a8ea-bbee-4f3c-adf6-4413cc3b8002",
+        "review_policy": "always",
+        "terminal": "COMPLETED",
+        "model_attempts": 3,
+        "completed_request_user_input_calls": 1,
+        "interaction_status": "resolved",
+        "assistant_messages": 1
+      },
+      {
+        "name": "agent_waiting_approval_cancel_and_reload",
+        "result": "passed",
+        "run_id": "f09659e9-1ebb-4bbf-abca-9b0c6968883e",
+        "terminal": "CANCELLED",
+        "model_attempts": 1,
+        "interaction_status": "cancelled",
+        "assistant_messages": 0,
+        "approval_buttons_after_reload": 0
+      }
+    ],
+    "database_session_count": 1,
+    "browser_pending_submission_keys_at_end": 0,
+    "screenshot": "output/playwright/p0-recovery-20261109.png",
+    "limitations": ["Fixed provider; not proof that an external supplier acknowledges cancellation", "One actual post-tool process crash, not all crash positions", "No repeated business write, new content hashes or paid calls"]
+  },
+  "memory_instruction_browser": {
+    "database": "identity_acceptance_4ccbc2226479",
+    "environment": "Real MySQL/MinIO, isolated API/Web/Worker, Chromium, synthetic linked owners, fixed model and reviewer",
+    "runs": [
+      {"run_id":"71f1f7c1-5c2f-49bb-99d6-254cbde8f506","mode":"quick","disclosed":true,"attempts":2,"status":"COMPLETED"},
+      {"run_id":"71e74586-1a3b-4e57-8278-c3fff807ff6f","mode":"agent","disclosed":false,"attempts":3,"status":"COMPLETED"},
+      {"run_id":"a2e45ddb-0db9-44ec-8b6e-45ca3bc37d94","mode":"agent","disclosed":true,"attempts":3,"status":"COMPLETED"}
+    ],
+    "checks": [
+      "Picker initially unchecked; only approved label visible",
+      "Explicit quick disclosure returns label, never unshared address",
+      "Next Agent turn without selection returns disclosure_required metadata, not label or address in its latest tool result",
+      "New explicit Agent disclosure returns label and persists across refresh",
+      "Two distinct Run disclosure rows coexist for the same entry/version; unselected Run has none",
+      "Time preference saved through UI and restored as 09:00:00 in Asia/Shanghai; correction resets typed confirmation",
+      "Native-only user instruction and enabled flag persist across browser reload"
+    ],
+    "additional_test": "test_product_memory.py::test_disclosures_for_two_runs_coexist_until_content_changes: 1 passed",
+    "harness_corrections": ["Time assertion expected 09:00 rather than equivalent 09:00:00; actual field checked", "Instruction assertion ran before async loading; enabled form checked afterward"],
+    "screenshot": "output/playwright/memory-instructions-20261109.png",
+    "limitations": ["Synthetic association, not Assistant login proof", "Only time_preference form created this run; other types retain prior evidence", "Scene selection has focused backend evidence, not current browser or provider cache measurement"]
+  },
+  "terminal_home_recovery_fix": {
+    "before": "Reload immediately after first saved quick answer returned to empty home; reconciliation deleted the terminal pending record before selecting its conversation",
+    "after": "Home restores completed candidate session read-only if no active/unknown submission remains",
+    "browser_reproduction": "Forward real responses request, discard committed response, reload home",
+    "run_id": "d7b41a11-7422-4b9e-ad23-c526970305ff",
+    "session_id": "e955d00d-d7f7-43c1-8dd5-5f2ea213f900",
+    "status": "COMPLETED",
+    "attempts": 2,
+    "tests": "pending-submissions.test.ts: 7 passed; TypeScript and scoped ESLint passed",
+    "note": "User-visible failure reproduced in browser before fix; new unit expectation initially failed because helper did not exist"
+  },
+  "current_dual_app_login": {
+    "nexus_commit": "fafe1c857e00399afdf43bcc830053ab852782a9 plus documented pending-home recovery fix",
+    "assistant_commit": "c6633315",
+    "database": "identity_acceptance_32ebb4aa0970",
+    "environment": "Real Nexus API/Web and Assistant API/Web, isolated MySQL and SQLite, synthetic accounts, Chromium; no callback interception",
+    "command": "PYTHONPATH=apps/api/src:packages/models/src apps/api/.venv/bin/python deployments/verification/serve_assistant_login_fixture.py",
+    "checks": [
+      "Original Assistant password login works",
+      "Signed-in Assistant starts association; separate Nexus user signs in and explicitly confirms",
+      "Association persists after reload",
+      "After logging out Assistant, Use Nexus Login completes actual authorization-code exchange",
+      "Assistant returns to original synthetic-app-account and login survives reload",
+      "Nexus login grant consumed in database; no email merge or second Assistant account",
+      "Nexus-side unlink changes association to revoked",
+      "Existing Assistant session survives unlink, as expected for independent sessions",
+      "After explicit Assistant logout, new Nexus login is rejected as unlinked",
+      "Original Assistant password login still succeeds after unlink"
+    ],
+    "model_attempts": 0,
+    "screenshot": "output/playwright/assistant-sso-current-20261109.png",
+    "limitations": ["Local opt-in configuration only; normal services not reconfigured", "No cross-App single logout", "No Retail UI validation", "No Assistant source changes", "Browser confirmation was accepted by the registered dialog callback; a subsequent explicit dialog command found no modal and made no change"]
+  },
+  "remaining_goal_work": [
+    "Assistant candidate/409 behavior requires its responsible thread; this thread remains read-only",
+    "Current dual-App login verified above; normal environment enablement and Retail UI remain separately scoped"
+  ]
+}

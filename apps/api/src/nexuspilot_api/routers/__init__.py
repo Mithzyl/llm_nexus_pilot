@@ -5,9 +5,14 @@ from fastapi import APIRouter, Depends
 from nexuspilot_api.core.security import require_api_key
 from nexuspilot_api.features.agent_runtime.routers import agent_workflows
 from nexuspilot_api.features.identity.resource_access import authorize_resource_request
-from nexuspilot_api.features.identity.routers.sso import browser_router as sso_browser_router
+from nexuspilot_api.features.identity.routers.account_linking import (
+    browser_router as account_link_router,
+)
+from nexuspilot_api.features.identity.routers.application_keys import (
+    router as application_keys_router,
+)
 from nexuspilot_api.features.identity.routers.mcp_management import router as mcp_management_router
-from nexuspilot_api.features.identity.routers.account_linking import browser_router as account_link_router
+from nexuspilot_api.features.identity.routers.sso import browser_router as sso_browser_router
 from nexuspilot_api.features.identity.routers.user_instructions import (
     router as user_instructions_router,
 )
@@ -46,6 +51,7 @@ api_router = APIRouter(
     dependencies=[Depends(require_api_key), Depends(authorize_resource_request)],
 )
 api_router.include_router(providers.router)
+api_router.include_router(application_keys_router)
 api_router.include_router(responses.router)
 api_router.include_router(user_interactions.router)
 api_router.include_router(users.router)

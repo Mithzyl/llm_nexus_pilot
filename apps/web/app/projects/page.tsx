@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type MouseEvent,
 } from "react";
 
 import { nexusFetch } from "../../lib/api";
@@ -15,6 +16,7 @@ import {
   filterProjectSources,
   formatProjectFileSize,
   mergeProjectItems,
+  projectDirectory,
   projectIdFromSearch,
   projectRequestErrorMessage,
   projectSourceFromArtifact,
@@ -29,6 +31,11 @@ import {
 } from "../../lib/project-workspace";
 import { uploadUserFile, type UserFile } from "../../lib/user-files";
 import styles from "./projects.module.css";
+import { localDate } from "../../lib/key-display";
+import { memoryPath } from "../../lib/memory-view";
+import { Icon } from "../../components/workspace/Icon";
+import { WorkspaceSearch, WorkspaceShell } from "../../components/workspace/WorkspaceShell";
+import ui from "../../components/workspace/workspace.module.css";
 
 type LoadState = "idle" | "loading" | "ready" | "error";
 type ProjectState = "idle" | "loading" | "ready" | "unavailable" | "error";
@@ -72,7 +79,9 @@ function RegionFailure({
 /** Manage fixed project copies and project conversations without editing or deleting source data. */
 export default function ProjectsPage() {
   const router = useRouter();
-  const [isDark, setIsDark] = useState(false);
+  const [projectQuery, setProjectQuery] = useState("");
+  const [order, setOrder] = useState<"updated" | "name">("updated");
+  const [fileQuery, setFileQuery] = useState("");
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [projectsState, setProjectsState] = useState<LoadState>("loading");
   const [projectsError, setProjectsError] = useState("");
@@ -317,7 +326,6 @@ export default function ProjectsPage() {
   useEffect(() => {
     // Hydration-safe initialization reads browser-only state after the first render.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setIsDark(window.localStorage.getItem("nexuspilot-theme") === "dark");
     void loadProjects();
     const initialProjectId = projectIdFromSearch(window.location.search);
     if (initialProjectId) {
@@ -345,11 +353,13 @@ export default function ProjectsPage() {
     projectFilesController.current?.abort();
     projectConversationsController.current?.abort();
     invalidateAddFileRequests();
+    // Scope filename filters to one project, not all subsequent workspaces.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setFileQuery("");
     renameRequestId.current += 1;
     conversationCreateRequestId.current += 1;
     fileActionRequestId.current += 1;
     if (!projectId) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setProject(null);
       setProjectState("idle");
       setProjectError("");
@@ -455,11 +465,34 @@ export default function ProjectsPage() {
     return () => window.removeEventListener("keydown", manageDialogKeyboard);
   }, [projectDialog, isAddFileOpen, closeProjectDialog, closeAddFileDialog]);
 
-  /** Toggle the same local theme used by the conversation workspace. */
-  function toggleTheme() {
-    const next = !isDark;
-    setIsDark(next);
-    window.localStorage.setItem("nexuspilot-theme", next ? "dark" : "light");
+  useEffect(() => {
+    if (!isSidebarOpen) return;
+    const narrow = window.matchMedia("(max-width: 960px)");
+    const opener = document.querySelector<HTMLButtonElement>('[aria-controls="project-navigation"]');
+    document.querySelector<HTMLButtonElement>("#project-navigation button")?.focus();
+    /** Close the modal drawer when its desktop replacement is visible. */
+    function resize() {
+      if (!narrow.matches) setIsSidebarOpen(false);
+    }
+    /** Restore keyboard access to the workspace on Escape. */
+    function escape(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      setIsSidebarOpen(false);
+      window.requestAnimationFrame(() => opener?.focus());
+    }
+    narrow.addEventListener("change", resize);
+    window.addEventListener("keydown", escape);
+    return () => {
+      narrow.removeEventListener("change", resize);
+      window.removeEventListener("keydown", escape);
+    };
+  }, [isSidebarOpen]);
+
+  /** Retain normal new-tab gestures while switching the existing workspace in place. */
+  function followProject(event: MouseEvent<HTMLAnchorElement>, item: ProjectSummary) {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    event.preventDefault();
+    openProject(item);
   }
 
   /** Navigate to a selected project and create a browser history entry. */
@@ -522,6 +555,7 @@ export default function ProjectsPage() {
         (item) => item.project_id,
       ));
       setProjectDialog(null);
+      setProjectQuery("");
       openProject(created);
       setNotice(`已创建项目“${created.project_name}”。`);
     } catch (error) {
@@ -829,34 +863,29 @@ export default function ProjectsPage() {
     (source) => projectSourceIdentity(source) === selectedSourceKey,
   ) ?? null;
 
+  const directory = projectDirectory(projects, projectQuery, order);
+  const visibleFiles = files.filter(file =>
+    file.filename.toLocaleLowerCase().includes(fileQuery.trim().toLocaleLowerCase()));
+  const pagination = <>
+          {projectsCursor && projectsState === "ready" && (
+            <button type="button" className={styles.moreButton}
+              disabled={isLoadingMoreProjects}
+              onClick={() => void loadProjects(projectsCursor, true)}>
+              {isLoadingMoreProjects ? "正在加载…" : "继续加载项目"}
+            </button>
+          )}
+          {projectsState === "ready" && projectsError && (
+            <RegionFailure message={projectsError} label="重试继续加载"
+              onRetry={() => void loadProjects(projectsCursor ?? undefined, true)} />
+          )}
+  </>;
+  const drawerButton = <button type="button" className={styles.mobileProjectButton}
+    aria-expanded={isSidebarOpen} aria-controls="project-navigation"
+    onClick={() => setIsSidebarOpen(current => !current)}>项目列表</button>;
+
   return (
-    <main className={`${styles.page} ${isDark ? styles.themeDark : ""}`}>
-      <header className={styles.header}>
-        <div className={styles.headerIdentity}>
-          <Link href="/" className={styles.brandLink} aria-label="返回 NexusPilot 对话工作台">
-            <span className={styles.brandMark} aria-hidden="true"><i /></span>
-            <span><strong>NexusPilot</strong><small>项目与文件</small></span>
-          </Link>
-          <button
-            type="button"
-            className={styles.mobileProjectButton}
-            aria-expanded={isSidebarOpen}
-            aria-controls="project-navigation"
-            onClick={() => setIsSidebarOpen((current) => !current)}
-          >
-            项目列表
-          </button>
-        </div>
-        <div className={styles.headerActions}>
-          <button type="button" className={styles.iconButton} onClick={toggleTheme}
-            aria-label={isDark ? "切换到浅色主题" : "切换到深色主题"}>
-            {isDark ? "☀" : "◐"}
-          </button>
-          <button type="button" className={styles.primaryButton} onClick={openCreateProject}>
-            ＋ 新建项目
-          </button>
-        </div>
-      </header>
+    <WorkspaceShell active="projects">
+    <div className={styles.page}>
 
       {notice && <div className={styles.notice} role="status">
         <span>{notice}</span>
@@ -866,18 +895,22 @@ export default function ProjectsPage() {
       {isSidebarOpen && <button className={styles.scrim} type="button"
         aria-label="关闭项目列表" onClick={() => setIsSidebarOpen(false)} />}
 
-      <div className={styles.shell}>
+      <div className={`${styles.shell} ${!projectId ? styles.index : ""}`}>
         <aside id="project-navigation" className={`${styles.sidebar} ${isSidebarOpen ? styles.sidebarOpen : ""}`}
           aria-label="项目列表">
           <div className={styles.sidebarHeading}>
             <div>
-              <p className={styles.eyebrow}>工作区</p>
-              <strong>项目</strong>
+              <button className={styles.allProjects} onClick={returnToProjects}>
+                <Icon name="back" size={16}/>全部项目
+              </button>
             </div>
+            <button className={ui.iconButton} onClick={openCreateProject}
+              aria-label="新建项目" title="新建项目"><Icon name="add"/></button>
             <button type="button" className={styles.sidebarClose}
               aria-label="关闭项目列表" onClick={() => setIsSidebarOpen(false)}>×</button>
           </div>
 
+          <WorkspaceSearch label="搜索项目列表" value={projectQuery} onChange={setProjectQuery} />
           {projectsState === "loading" ? (
             <p className={styles.regionLoading} role="status">正在读取项目…</p>
           ) : projectsState === "error" ? (
@@ -891,56 +924,71 @@ export default function ProjectsPage() {
             </div>
           ) : (
             <nav className={styles.projectList} aria-label="选择项目">
-              {projects.map((item) => (
+              {!directory.length && <p role="status">暂无匹配项目</p>}
+              {directory.map((item) => (
                 <Link
                   key={item.project_id}
                   href={projectWorkspacePath(item.project_id)}
                   className={item.project_id === projectId ? styles.projectSelected : ""}
                   aria-current={item.project_id === projectId ? "page" : undefined}
                   title={item.project_name}
-                  onClick={(event) => {
-                    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
-                      return;
-                    }
-                    event.preventDefault();
-                    openProject(item);
-                  }}
+                  onClick={event => followProject(event, item)}
                 >
+                  <Icon name="projects" size={17} />
                   <span>{item.project_name}</span>
-                  <i aria-hidden="true">→</i>
                 </Link>
               ))}
             </nav>
           )}
 
-          {projectsCursor && projectsState === "ready" && (
-            <button type="button" className={styles.moreButton}
-              disabled={isLoadingMoreProjects}
-              onClick={() => void loadProjects(projectsCursor, true)}>
-              {isLoadingMoreProjects ? "正在加载…" : "继续加载项目"}
-            </button>
-          )}
-          {projectsState === "ready" && projectsError && (
-            <RegionFailure message={projectsError} label="重试继续加载"
-              onRetry={() => void loadProjects(projectsCursor ?? undefined, true)} />
-          )}
-          <Link href="/" className={styles.backToChat}>← 返回对话</Link>
+          {pagination}
         </aside>
 
-        <section className={styles.workspace} aria-label="项目工作区">
+        <section key={projectId} className={styles.workspace} aria-label="项目工作区" inert={isSidebarOpen}>
           {!projectId ? (
-            <div className={styles.emptyWorkspace}>
-              <span className={styles.emptyIndex} aria-hidden="true">01</span>
-              <p className={styles.eyebrow}>个人项目</p>
-              <h1>选择项目，继续整理文件与对话</h1>
-              <p>项目保存独立文件副本，并把相关对话归在同一个可恢复的地址中。</p>
-              <div className={styles.emptyActions}>
-                <button type="button" className={styles.mobileProjectButton}
-                  onClick={() => setIsSidebarOpen(true)}>查看项目列表</button>
-                <button type="button" className={styles.primaryButton} onClick={openCreateProject}>
-                  新建项目
-                </button>
-              </div>
+            <div className={ui.reading}>
+              <header className={ui.heading}>
+                <div><h1>我的项目</h1><p>集中查看项目里的文件、对话与记忆。</p></div>
+                <div className={styles.headerActions}>
+                  {drawerButton}
+                  <button type="button" className={ui.primary} onClick={openCreateProject}>
+                    <Icon name="add"/>新建项目
+                  </button>
+                </div>
+              </header>
+              {projectsState === "loading" ? <p role="status">正在读取项目…</p>
+                : projectsState === "error" ? <RegionFailure message={projectsError}
+                  label="重试读取" onRetry={() => void loadProjects()}/>
+                : !projects.length ? <section className={ui.empty}>
+                  <Icon name="projects" size={36}/><h2>还没有项目</h2>
+                  <p>创建项目后，可以在这里整理文件和对话。</p>
+                  <button className={ui.secondary} onClick={openCreateProject}>创建第一个项目</button>
+                </section> : <>
+                  <div className={styles.directoryTools}>
+                    <WorkspaceSearch label="搜索项目" value={projectQuery} onChange={setProjectQuery}/>
+                    <select aria-label="项目排序" value={order} onChange={event =>
+                      setOrder(event.target.value === "name" ? "name" : "updated")}>
+                      <option value="updated">最近更新</option><option value="name">项目名称</option>
+                    </select>
+                  </div>
+                  <ul className={styles.directory} aria-label="我的项目">
+                    {directory.map(item =>
+                      <li key={item.project_id}>
+                        <Link className={styles.directoryName} href={projectWorkspacePath(item.project_id)}
+                          onClick={event => followProject(event, item)}>
+                          <Icon name="projects" size={22}/>
+                          <span>{item.project_name}</span>
+                        </Link>
+                        <span className={styles.stamp}>{item.updated_at && "更新于 " + localDate(item.updated_at)}</span>
+                        <Link href={memoryPath("native", item.project_id)}
+                          aria-label={`${item.project_name}的项目记忆`} className={styles.memoryLink}>
+                          <Icon name="memory" size={16}/>记忆
+                        </Link>
+                      </li>)}
+                  </ul>
+                  {!directory.length && <p role="status">已加载的项目中没有匹配项。</p>}
+                  {pagination}
+                </>}
             </div>
           ) : projectState === "loading" || projectState === "idle" ? (
             <div className={styles.workspaceState} role="status">
@@ -966,10 +1014,18 @@ export default function ProjectsPage() {
             </div>
           ) : project ? (
             <>
+              <div className={styles.crumbs}>
+                {drawerButton}
+                <button type="button" className={styles.mobileProjectButton} onClick={openCreateProject}>
+                  <Icon name="add" size={15}/>新建项目
+                </button>
+              </div>
               <header className={styles.projectHeader}>
                 <div className={styles.projectTitle}>
-                  <p className={styles.eyebrow}>当前项目</p>
                   <h1 title={project.project_name}>{project.project_name}</h1>
+                  <Link href={memoryPath("native", project.project_id)} className={styles.memoryLink}>
+                    <Icon name="memory" size={16}/>项目记忆<Icon name="open" size={13}/>
+                  </Link>
                 </div>
                 <div className={styles.projectActions}>
                   <button type="button" className={styles.primaryButton}
@@ -997,12 +1053,12 @@ export default function ProjectsPage() {
                 <section className={styles.filesSection} aria-labelledby="project-files-heading">
                   <div className={styles.sectionHeading}>
                     <div>
-                      <p className={styles.eyebrow}>固定副本</p>
                       <h2 id="project-files-heading">文件</h2>
                     </div>
                     <span>{filesState === "ready" ? files.length : "—"}</span>
                   </div>
-                  <p className={styles.sectionIntro}>下载或生成宿主副本不会改变原始上传和运行产物。</p>
+                  {(files.length > 0 || fileQuery) && <WorkspaceSearch
+                    label="搜索项目文件" value={fileQuery} onChange={setFileQuery} />}
                   {fileActionError && <p className={styles.actionError} role="alert">{fileActionError}</p>}
                   {filesState === "loading" ? (
                     <p className={styles.regionLoading} role="status">正在读取项目文件…</p>
@@ -1015,9 +1071,11 @@ export default function ProjectsPage() {
                       <p>从上传文件或运行产物中显式保存一份固定副本。</p>
                       <button type="button" onClick={openAddFile}>添加第一个文件</button>
                     </div>
+                  ) : !visibleFiles.length ? (
+                    <p className={styles.regionLoading} role="status">没有符合条件的文件。</p>
                   ) : (
                     <ul className={styles.fileList}>
-                      {files.map((file) => (
+                      {visibleFiles.map((file) => (
                         <li key={file.project_file_id}>
                           <span className={styles.fileBadge} aria-hidden="true">
                             {fileTypeLabel(file.filename)}
@@ -1025,7 +1083,7 @@ export default function ProjectsPage() {
                           <div className={styles.fileCopy}>
                             <strong title={file.filename}>{file.filename}</strong>
                             <small>
-                              {formatProjectFileSize(file.size_bytes)}
+                              {file.source_type === "artifact" ? "运行产物" : "上传文件"} · {formatProjectFileSize(file.size_bytes)}
                               {" · "}
                               {file.status === "ready" ? "已保存" : "保存未完成"}
                               {" · "}
@@ -1057,12 +1115,10 @@ export default function ProjectsPage() {
                 <section className={styles.conversationsSection} aria-labelledby="project-conversations-heading">
                   <div className={styles.sectionHeading}>
                     <div>
-                      <p className={styles.eyebrow}>工作记录</p>
                       <h2 id="project-conversations-heading">项目对话</h2>
                     </div>
                     <span>{conversationsState === "ready" ? conversations.length : "—"}</span>
                   </div>
-                  <p className={styles.sectionIntro}>对话会保留项目归属，并可从对话顶栏返回这里。</p>
                   {conversationsState === "loading" ? (
                     <p className={styles.regionLoading} role="status">正在读取项目对话…</p>
                   ) : conversationsState === "error" ? (
@@ -1086,7 +1142,7 @@ export default function ProjectsPage() {
                               <strong>{conversation.title ?? "未命名对话"}</strong>
                               <small>更新于 {projectDate(conversation.updated_at)}</small>
                             </span>
-                            <i aria-hidden="true">↗</i>
+                            <Icon name="open" size={15}/>
                           </Link>
                         </li>
                       ))}
@@ -1334,6 +1390,7 @@ export default function ProjectsPage() {
           </section>
         </div>
       )}
-    </main>
+    </div>
+    </WorkspaceShell>
   );
 }

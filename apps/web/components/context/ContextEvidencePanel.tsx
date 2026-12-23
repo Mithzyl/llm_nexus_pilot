@@ -15,6 +15,8 @@ const SOURCE_LABELS: Record<string, string> = {
   safety_instruction: "安全指令",
   system_instruction: "系统指令",
   message: "会话消息",
+  personal_memory: "个人记忆",
+  project_memory: "项目记忆",
   artifact: "附件内容",
   parsed_artifact: "附件内容",
   agent_handoff: "Agent 交接",

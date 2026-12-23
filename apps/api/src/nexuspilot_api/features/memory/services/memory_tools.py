@@ -44,6 +44,7 @@ class SaveArguments(ScopeArguments):
     text: str = Field(min_length=1, max_length=4000)
     sensitive: bool = False
     source_quote: str | None = Field(default=None, min_length=1, max_length=4000)
+    proposal_id: str | None = Field(default=None, min_length=36, max_length=36)
     typed_data: TypedMemory | None = None
     entry_id: str | None = Field(default=None, min_length=36, max_length=36)
     expected_version: int | None = Field(default=None, ge=1)
@@ -104,11 +105,9 @@ MEMORY_TOOLS = tuple(
         (
             "save_memory",
             SaveArguments,
-            "For Assistant own memory, save explicit user facts with source_quote copied from the "
-            "current user message; no remember command is needed. Select existing entry_id and "
-            "expected_version only after querying it. Preserve future effective dates; do not "
-            "infer preferences or turn a future plan into a past experience. Other entries: "
-            "save the user's exact explicit remember request. Do not use for "
+            "For explicit requests to remember, give the exact text and source_quote from "
+            "the current request. If generate_memory was used, copy its proposal_id, text and "
+            "scope. Preserve future effective dates. Do not use for "
             "inferred preferences. Reworded content becomes a candidate "
             "requiring user confirmation; "
             "inspect result.status and never report a candidate as active. "
@@ -118,7 +117,8 @@ MEMORY_TOOLS = tuple(
         (
             "propose_memory",
             SaveArguments,
-            "Propose a memory candidate, never an active fact. "
+            "Store a candidate, never an active fact. For a generated summary use the exact "
+            "proposal_id, scope and text from generate_memory. Otherwise quote the current user. "
             "The user must confirm before it can be used.",
         ),
         (
@@ -157,21 +157,112 @@ MEMORY_NAMES = {tool.name for tool in MEMORY_TOOLS}
 
 
 async def install_memory_tools(tools, run_id):
-    """Refresh eligibility from persisted authentication, including after Worker restart."""
+    """Register workspace memory capabilities; applications use their own pinned subset."""
+    from nexuspilot_api.features.identity.models.applications import RunApplicationContext
+    from nexuspilot_api.features.memory.services.generation import GENERATE_MEMORY
+
     permission = await tools.db.get(MemoryRunPermission, run_id, populate_existing=True)
-    allowed = bool(permission and permission.allowed)
+    allowed = bool(
+        permission and permission.allowed and not await tools.db.get(RunApplicationContext, run_id)
+    )
     if allowed:
         try:
             await memory_for_run(tools.db, tools.storage, run_id)
         except MemoryFailure:
             allowed = False
-    retained = tuple(t for t in tools.catalog.entries if t.name not in MEMORY_NAMES)
-    tools.catalog = ToolCatalog((*retained, *(MEMORY_TOOLS if allowed else ())))
-    tools.capabilities = (tools.capabilities - {"memory_use"}) | (
-        {"memory_use"} if allowed else set()
+    registered = (*MEMORY_TOOLS, GENERATE_MEMORY)
+    retained = tuple(
+        t for t in tools.catalog.entries if t.name not in MEMORY_NAMES | {GENERATE_MEMORY.name}
     )
+    tools.catalog = ToolCatalog((*retained, *(registered if allowed else ())))
+    grants = {"memory_use", "memory_generate"}
+    tools.capabilities = (tools.capabilities - grants) | (grants if allowed else set())
     if allowed:
-        tools.loaded_versions.update({t.name: t.version for t in MEMORY_TOOLS})
+        tools.loaded_versions.update({t.name: t.version for t in registered})
+
+
+async def native_proposal_source(db, attempt, run, arguments):
+    """Check a quote or a completed proposal in this task; never trust an arbitrary locator."""
+    from sqlalchemy import select
+
+    from nexuspilot_api.features.memory.services.generation import GENERATE_MEMORY, MemoryProposal
+    from nexuspilot_api.models import LlmModelAttempt, LlmModelToolCall
+
+    if arguments.proposal_id:
+        call = await db.scalar(
+            select(LlmModelToolCall)
+            .join(LlmModelAttempt, LlmModelAttempt.attempt_id == LlmModelToolCall.attempt_id)
+            .where(
+                LlmModelToolCall.tool_call_id == arguments.proposal_id,
+                LlmModelToolCall.tool_name == GENERATE_MEMORY.name,
+                LlmModelToolCall.tool_version == GENERATE_MEMORY.version,
+                LlmModelToolCall.status == "completed",
+                LlmModelAttempt.run_id == run.run_id,
+                LlmModelAttempt.task_id == attempt.task_id,
+            )
+        )
+        if not call:
+            raise MemoryFailure("memory_proposal_mismatch")
+        proposal = MemoryProposal.model_validate(call.output_json["result"])
+        if (
+            proposal.scope != arguments.scope
+            or proposal.text != arguments.text
+            or proposal.proposal_id != arguments.proposal_id
+            or (arguments.source_quote and arguments.source_quote != proposal.sources[0].quote)
+        ):
+            raise MemoryFailure("memory_proposal_mismatch")
+        return proposal.model_dump(mode="json", exclude={"text", "applied"})
+    quote = (arguments.source_quote or arguments.text).strip().rstrip("。.!！")
+    if arguments.source_quote and (not quote or quote not in run.user_request):
+        raise MemoryFailure("memory_source_mismatch")
+    if not quote or quote not in run.user_request:
+        return None
+    return {
+        "text_origin": "quotation"
+        if arguments.text.strip().rstrip("。.!！") == quote
+        else "model_summary",
+        "sources": [{"kind": "user_request", "source_id": run.run_id, "quote": quote}],
+    }
+
+
+async def prepare_native_save(db, attempt, run, request, arguments):
+    """Separate model-selected facts from activation consent, retaining verified provenance."""
+    source = await native_proposal_source(db, attempt, run, arguments)
+    prompt = run.user_request.strip().rstrip("。.!！")
+    # Only an unambiguous current request can bypass review; other phrasing can still propose.
+    if re.search(
+        r"(?:不要|别|无需|不用|不必|禁止|不能|不要再|不想让你)(?:再|帮我)?(?:记住|记下|记忆|保存)",
+        prompt,
+    ):
+        raise MemoryFailure("memory_clarification_required")
+    directive = re.fullmatch(
+        r"(?:(?:请|麻烦|劳烦)?(?:你要|你|帮我|你帮我|替我)?(?:记住|记一下|记下来|记下)|"
+        r"(?:please\s+)?remember\b)\s*[:：,，]?\s*(.+)",
+        prompt,
+        re.I | re.S,
+    )
+    suffix = re.fullmatch(
+        r"(.+?)[，,。；;]\s*(?:请|麻烦)?(?:你|帮我|你帮我)?(?:记住|记一下|记下来)", prompt, re.S
+    )
+    explicit = directive or suffix
+    if not source:
+        if not explicit:
+            raise MemoryFailure("memory_source_required")
+        source = {
+            "text_origin": "model_summary",
+            "sources": [{"kind": "user_request", "source_id": run.run_id, "quote": explicit[1]}],
+        }
+    if arguments.proposal_id:
+        request["key"] = "proposal:" + arguments.proposal_id
+    if not (
+        explicit
+        and explicit[1].strip() == arguments.text.strip().rstrip("。.!！")
+        and source["text_origin"] == "quotation"
+        and len(source["sources"]) == 1
+        and source["sources"][0]["kind"] == "user_request"
+    ):
+        request["action"] = "propose"
+    request["_source"] = source
 
 
 async def execute_memory(tools, attempt, record, name, arguments):
@@ -249,7 +340,11 @@ async def execute_memory(tools, attempt, record, name, arguments):
                 return {**result, "memory_scope": arguments.scope, "management": management}
             request = {"action": name.removesuffix("_memory"), "key": record.tool_call_id}
             if name in {"save_memory", "propose_memory"}:
-                if name == "save_memory" and service.entry == "personal_assistant":
+                if service.entry == "native":
+                    await prepare_native_save(db, attempt, run, request, arguments)
+                elif arguments.proposal_id:
+                    raise MemoryFailure("memory_proposal_mismatch")
+                elif name == "save_memory" and service.entry == "personal_assistant":
                     if not arguments.source_quote or arguments.source_quote not in run.user_request:
                         raise MemoryFailure("memory_source_required")
                     service.assistant_automatic = True

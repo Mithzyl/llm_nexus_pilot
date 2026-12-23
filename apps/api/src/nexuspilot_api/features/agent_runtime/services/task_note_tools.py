@@ -13,7 +13,7 @@ from typing import Annotated, Literal
 from pydantic import Field
 from sqlalchemy import select
 
-from nexuspilot_api.core.errors import ResourceConflictError, ResourceNotFoundError
+from nexuspilot_api.core.errors import ResourceConflictError
 from nexuspilot_api.features.agent_runtime.schemas.agent_workflows import GeneralUnitReview
 from nexuspilot_api.features.agent_runtime.services.general_review_service import (
     REVIEW_BATCH_SIZE,
@@ -305,17 +305,14 @@ class GeneralAgentToolService(AgentFileToolService):
 
     async def refresh_catalog(self, run_id):
         """Refresh native extension grants without restoring withdrawn static tool versions."""
-        from nexuspilot_api.services.user_interaction_tools import install_interaction_tools
         from nexuspilot_api.services.application_tools import (
-            STATIC_APP_TOOLS,
             authorized_application_context,
+            install_application_tools,
         )
+        from nexuspilot_api.services.user_interaction_tools import install_interaction_tools
 
         resolved = await authorized_application_context(self.db, run_id)
-        from nexuspilot_api.features.memory.services.memory_tools import (
-            MEMORY_NAMES,
-            install_memory_tools,
-        )
+        from nexuspilot_api.features.memory.services.memory_tools import install_memory_tools
         if resolved is None:
             from nexuspilot_api.services.python_tool_service import PYTHON_TOOL, python_authorized
 
@@ -330,11 +327,13 @@ class GeneralAgentToolService(AgentFileToolService):
             web_enabled = await web_authorized(self.db, run_id)
             dynamic_enabled = await dynamic_authorized(self.db, run_id, self.task_id)
             mcp_configs = await approved_connections(self.db, run_id, self.task_id)
-            from nexuspilot_api.services.mcp_catalog import catalog_entries
             from nexuspilot_api.models import LlmRun
+            from nexuspilot_api.services.mcp_catalog import catalog_entries
 
             mcp_run = await self.db.get(LlmRun, run_id)
-            mcp_entries = await catalog_entries(self.db, mcp_run.user_id, mcp_configs) if mcp_configs else ()
+            mcp_entries = (
+                await catalog_entries(self.db, mcp_run.user_id, mcp_configs) if mcp_configs else ()
+            )
             refreshed_names = {PYTHON_TOOL.name, *(entry.name for entry in web_entries()),
                                *(entry.name for entry in DYNAMIC_ENTRIES),
                                *(entry.name for entry in MCP_ENTRIES)}
@@ -373,27 +372,13 @@ class GeneralAgentToolService(AgentFileToolService):
             await install_memory_tools(self, run_id)
             install_interaction_tools(self)
             return
-        context, mapping, config = resolved
-        if set(context.allowed_tool_versions) - set(config.operations):
-            raise ResourceNotFoundError("Application tool grant")
-        entries = tuple(
-            tool
-            for tool in STATIC_APP_TOOLS[mapping.application_id]
-            if context.allowed_tool_versions.get(tool.name) == tool.version
-            and tool.name in config.operations
+        await install_application_tools(
+            self,
+            resolved,
+            review=(
+                SUBMIT_REVIEW_TOOL if self.review_candidate_id and self.review_unit_ids else None
+            ),
         )
-        # Revocation cannot silently reuse already collected remote history.
-        previously_allowed = {
-            t.name
-            for t in self.catalog.entries
-            if t.name not in {native.name for native in GENERAL_TOOL_CATALOG.entries} | MEMORY_NAMES | {"request_user_input"}
-        }
-        if previously_allowed - {t.name for t in entries}:
-            raise ResourceNotFoundError("Application tool grant")
-        self.catalog = ToolCatalog((*GENERAL_TOOL_CATALOG.entries, *entries))
-        self.capabilities = self.capabilities | {"app_read"}
-        await install_memory_tools(self, run_id)
-        install_interaction_tools(self)
 
     def definitions(self):
         """Publish permitted MCP aliases and constrain review to the server-selected batch."""
@@ -471,7 +456,7 @@ class GeneralAgentToolService(AgentFileToolService):
             if (
                 name not in config.operations
                 or context.allowed_tool_versions.get(name) != remote.version
-                or remote not in STATIC_APP_TOOLS[mapping.application_id]
+                or remote not in STATIC_APP_TOOLS.get(mapping.application_id, ())
             ):
                 raise ToolOperationError("app_tool_not_allowed", status="permission_denied")
             adapter = RemoteToolAdapter(
@@ -696,15 +681,16 @@ class GeneralAgentToolService(AgentFileToolService):
         extension_names = {entry.name for entry in (*DYNAMIC_ENTRIES, *MCP_ENTRIES)}
         for record in records:
             if record.status != "completed" or (
-                record.tool_name not in extension_names and not record.tool_name.startswith("mcp_remote_")
+                record.tool_name not in extension_names
+                and not record.tool_name.startswith("mcp_remote_")
             ):
                 continue
             attempt = await self.db.get(LlmModelAttempt, record.attempt_id)
             if attempt is None or attempt.task_id != self.task_id or attempt.run_id != run_id:
                 raise ResourceConflictError("Extension history belongs to another task")
             if record.tool_name.startswith("mcp_remote_"):
-                from nexuspilot_api.services.mcp_catalog import resolve_binding
                 from nexuspilot_api.models import LlmRun
+                from nexuspilot_api.services.mcp_catalog import resolve_binding
 
                 run = await self.db.get(LlmRun,run_id)
                 configs = await approved_connections(self.db,run_id,self.task_id)

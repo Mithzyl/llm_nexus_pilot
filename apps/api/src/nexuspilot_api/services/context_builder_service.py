@@ -1,4 +1,4 @@
-"""Build reproducible, source-typed model context without implicit Memory or Knowledge."""
+"""Build source-typed contexts; optional native memory uses revocable version references."""
 
 import hashlib
 import json
@@ -13,6 +13,11 @@ from nexuspilot_api.core.errors import (
     InvalidRequestError,
     ResourceConflictError,
     ResourceNotFoundError,
+)
+from nexuspilot_api.features.memory.services.context_memory import (
+    MAX_MEMORY_TOKENS,
+    MEMORY_LEVELS,
+    relevant_memory,
 )
 from nexuspilot_api.models import (
     AgentWorkflowNodeStatus,
@@ -100,7 +105,7 @@ class _ContextCandidate:
     content: str
     role: str
     token_estimate: int
-    content_hash: str
+    content_hash: str | None
     trust_level: str
     message_sequence: int | None = None
     run_id: str | None = None
@@ -253,7 +258,7 @@ async def _build_and_persist_context(
         current_user_message_id=payload.current_user_message_id,
         request_key=payload.idempotency_key,
         request_hash=request_hash,
-        project_id=None,
+        project_id=conversation.project_id if payload.run_id else None,
         catalog_version_id=catalog_entry.catalog_version_id,
         provider=payload.provider,
         model=payload.model,
@@ -289,7 +294,7 @@ async def _build_and_persist_context(
                     else candidate.forced_exclusion_reason or "token_budget_exceeded"
                 ),
                 content_hash=candidate.content_hash,
-                content_text=candidate.content,
+                content_text=None if candidate.source_type in MEMORY_LEVELS else candidate.content,
             )
             for source_order, candidate in enumerate(candidates, start=1)
         ]
@@ -305,7 +310,7 @@ async def _load_runtime_context_candidates(
     *,
     object_storage: ContextObjectStorage | None,
 ) -> list[_ContextCandidate]:
-    """Load anchored messages and Run-owned sources without depending on native vision policy."""
+    """Select memory locators only for the same authenticated project and current user message."""
 
     run = await db_session.get(LlmRun, payload.run_id)
     if run is None:
@@ -313,7 +318,8 @@ async def _load_runtime_context_candidates(
     current_message = await db_session.get(LlmMessage, payload.current_user_message_id)
     if current_message is None:
         raise ResourceNotFoundError("Current user message")
-    if run.user_id != payload.user_id or run.session_id != conversation.session_id:
+    if (run.user_id != payload.user_id or run.session_id != conversation.session_id
+            or run.project_id != conversation.project_id):
         raise ResourceConflictError("Run does not belong to the Session user")
     if (
         current_message.session_id != conversation.session_id
@@ -325,6 +331,15 @@ async def _load_runtime_context_candidates(
         raise ResourceConflictError("Current user message must contain readable text")
 
     candidates = _instruction_candidates(payload)
+    async for kind, entry_id, version, content in relevant_memory(
+        db_session, object_storage, run, current_message.content_text
+    ):
+        # Keep only the reference in the build. The model path rechecks it before every use.
+        candidates.append(_ContextCandidate(
+            source_type=kind, source_id=entry_id, source_version=version, content="",
+            role="user", trust_level="historical_memory", content_hash=None,
+            token_estimate=estimate_text_tokens(content) + 8,
+        ))
     messages = list(
         (
             await db_session.scalars(
@@ -573,7 +588,7 @@ async def get_context_build(
     db_session: AsyncSession,
     context_build_id: str,
 ) -> ContextBuildRead:
-    """Return a Context Build from its stored source snapshots without live reloading."""
+    """Replay stored evidence without exposing plaintext from revocable memory references."""
 
     context_build = await db_session.get(LlmContextBuild, context_build_id)
     if context_build is None:
@@ -592,17 +607,20 @@ async def get_context_build(
     selected_candidates: list[_ContextCandidate] = []
     candidates: list[_ContextCandidate] = []
     for source in sources:
-        if source.content_text is None:
+        is_memory = source.source_type in MEMORY_LEVELS
+        if source.content_text is None and not is_memory:
             raise ResourceConflictError("Historical Context source content is unavailable")
         candidate = _ContextCandidate(
             source_type=source.source_type,
             source_id=source.source_id,
             source_version=source.source_version,
-            content=source.content_text,
+            content="" if is_memory else source.content_text,
             role=source.message_role
             or ("system" if source.source_type != MESSAGE_SOURCE else "user"),
             token_estimate=source.token_estimate,
-            content_hash=source.content_hash or _hash_content(source.content_text),
+            content_hash=(
+                None if is_memory else source.content_hash or _hash_content(source.content_text)
+            ),
             trust_level=source.trust_level,
             required=source.is_required,
         )
@@ -730,7 +748,7 @@ def _select_runtime_with_budget(
     available_tokens: int,
     current_user_message_id: str,
 ) -> tuple[list[_ContextCandidate], dict[tuple[str, str], ContextSourceSelectionStatus]]:
-    """Keep the current message, then instructions and newest complete prior turns."""
+    """Keep required material and complete turns before allocating spare tokens to facts."""
 
     status_by_source = {
         (candidate.source_type, candidate.source_id): ContextSourceSelectionStatus.EXCLUDED
@@ -797,6 +815,12 @@ def _select_runtime_with_budget(
                 (message.source_type, message.source_id) for message in turn_messages
             )
             running_total += turn_tokens
+
+    spare = min(MAX_MEMORY_TOKENS, available_tokens - running_total)
+    for fact in candidates:
+        if fact.source_type in MEMORY_LEVELS and fact.token_estimate <= spare:
+            selected_identities.add((fact.source_type, fact.source_id))
+            spare -= fact.token_estimate
 
     for identity in selected_identities:
         status_by_source[identity] = ContextSourceSelectionStatus.SELECTED

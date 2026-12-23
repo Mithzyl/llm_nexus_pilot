@@ -49,11 +49,11 @@ class GuidanceProvider(ScriptedAgentProvider):
         self.requests.append(request)
         native_results = [m for m in request.messages if m.role.value == "tool"]
         if self.native and len(self.requests) == 1:
-            assert any(tool.name == "list_run_files" for tool in request.tools)
+            name = "generate_memory" if self.caller else "list_run_files"
+            args = {"text": "下班打卡", "scope": "run", "source_quote": "下班打卡"} if self.caller else {}
+            assert name in {tool.name for tool in request.tools}
             return ModelResponse(
-                tool_calls=[
-                    ToolCall(id="files-for-current-task", name="list_run_files", arguments={})
-                ],
+                tool_calls=[ToolCall(id="tool-for-current-task", name=name, arguments=args)],
                 input_tokens=1,
                 output_tokens=1,
                 latency_ms=1,
@@ -64,7 +64,9 @@ class GuidanceProvider(ScriptedAgentProvider):
             assert len(native_results) == 1
             result = json.loads(native_results[0].content)
             assert result["status"] == "completed"
-            assert native_results[0].tool_call_id == "files-for-current-task"
+            assert native_results[0].tool_call_id == "tool-for-current-task"
+            if self.caller:
+                assert result["result"]["applied"] is False
             self.received_native_result = True
         application_results = [
             m for m in request.messages if "backend_execution_result" in (m.content or "")
@@ -93,9 +95,13 @@ def assert_conditional_guidance(provider, *, caller):
         prompt = request.system_instruction or ""
         assert "Call these directly;" not in prompt
         assert "Tool availability does not require tool use" in prompt
-        assert "Do not routinely list attachments" in prompt
-        assert "For file-reading tasks only" in prompt
-        assert "Do not duplicate parameters or results already saved in messages" in prompt
+        for text in ("Do not routinely list attachments", "For file-reading tasks only",
+                     "Do not duplicate parameters or results already saved in messages"):
+            assert (text in prompt) is not caller
+        if caller:
+            assert {tool.name for tool in request.tools} == (
+                {"generate_memory"} if provider.native else set()
+            )
         assert "delegate_task" not in prompt  # No delegated role was configured for these Runs.
         if caller:
             assert (
@@ -152,14 +158,14 @@ async def test_assistant_continues_with_or_without_native_call(resource_client, 
     provider = GuidanceProvider(caller=True, native=native)
     app.dependency_overrides[get_provider_registry] = lambda: scripted_registry(provider)
     headers = app_headers("personal_assistant", "body-user")
-    request_text = INPUT + (" 本次先核对附加文件，再创建待办。" if native else "")
+    request_text = INPUT + (" 生成本次下班打卡的临时摘要。" if native else "")
     run = (
         await resource_client.post(
             "/api/v1/app/runs", headers=headers, json={"user_request": request_text}
         )
     ).json()
     instructions = HEAD + (
-        " 本次允许按需要使用原生文件工具。" if native else " 本次不要使用原生工具。"
+        " 本次允许按需要生成摘要。" if native else " 本次不要使用原生工具。"
     )
     response = await resource_client.post(
         f"/api/v1/app/runs/{run['run_id']}/agent-workflows",
@@ -167,6 +173,7 @@ async def test_assistant_continues_with_or_without_native_call(resource_client, 
         json=general_payload(
             "never",
             application_response_mode="caller_processed",
+            application_native_tools_enabled=native,
             application_protocol_instructions=instructions,
             final_output_schema={
                 "type": "object",

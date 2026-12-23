@@ -3,6 +3,25 @@ import test from "node:test";
 
 import { isAllowedProxyRoute } from "../lib/proxy-policy";
 
+/** Browser sessions may read approved App metadata but never proxy operator credentials. */
+test("only delegated application key metadata can pass through the browser", () => {
+  assert.equal(isAllowedProxyRoute("GET", ["me", "application-keys"]), true);
+  for (const method of ["POST", "DELETE", "PUT", "PATCH"]) {
+    assert.equal(isAllowedProxyRoute(method, ["me", "application-keys"]), false);
+  }
+  for (const action of ["keys", "usage", "access"]) {
+    assert.equal(isAllowedProxyRoute("GET", ["internal", "applications", "demo", action]), false);
+  }
+});
+
+/** The browser may read its own change receipts, never collect external proposals or post results. */
+test("memory receipts are native and read-only", () => {
+  assert.equal(isAllowedProxyRoute("GET", ["runs", "r", "memory-changes"]), true);
+  assert.equal(isAllowedProxyRoute("POST", ["runs", "r", "memory-changes"]), false);
+  assert.equal(isAllowedProxyRoute("GET", ["app", "runs", "r", "memory-proposals"]), false);
+  assert.equal(isAllowedProxyRoute("GET", ["runs", "r", "memory-proposals"]), false);
+});
+
 /** Password recovery exposes availability and explicit submissions, not arbitrary auth actions. */
 test("password reset exposes only its documented methods", () => {
   assert.equal(isAllowedProxyRoute("GET", ["auth", "password-reset"]), true);

@@ -328,6 +328,7 @@ def web_entries():
 
     return tuple(
         RegisteredTool(
+            visibility="restricted", capability_id="web.read",
             name=name,
             version="1.0.0",
             description=description,

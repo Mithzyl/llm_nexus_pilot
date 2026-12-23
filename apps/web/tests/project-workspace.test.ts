@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   filterProjectSources,
+  projectDirectory,
   formatProjectFileSize,
   mergeProjectItems,
   projectIdFromSearch,
@@ -10,6 +11,19 @@ import {
   projectSourceFromArtifact,
   projectWorkspacePath,
 } from "../lib/project-workspace";
+
+/** A local query cannot change the underlying page order or drop an undated project. */
+test("searches project names and sorts dated rows before undated ones", () => {
+  const projects = [
+    {project_id:"a", project_name:"Nexus API"},
+    {project_id:"b", project_name:"月报", updated_at:"2026-11-01T09:00:00Z"},
+    {project_id:"c", project_name:"Nexus Web", updated_at:"2026-12-10T09:00:00Z"},
+  ];
+  assert.deepEqual(projectDirectory(projects, " nexus ", "updated").map(p => p.project_id), ["c","a"]);
+  assert.deepEqual(projectDirectory(projects, "", "updated").map(p => p.project_id), ["c","b","a"]);
+  assert.deepEqual(projectDirectory(projects, "Nexus", "name").map(p => p.project_id), ["a","c"]);
+  assert.equal(projects[0].project_id,"a");
+});
 
 test("builds and restores a shareable project address", () => {
   assert.equal(projectWorkspacePath(null), "/projects");

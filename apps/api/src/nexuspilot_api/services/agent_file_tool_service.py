@@ -266,8 +266,16 @@ class AgentFileToolService:
 
     async def refresh_catalog(self, run_id: str) -> None:
         """Refresh web and memory grants without resurrecting removed file-tool versions."""
+        from nexuspilot_api.services.application_tools import (
+            authorized_application_context,
+            install_application_tools,
+        )
         from nexuspilot_api.services.web_tools import web_authorized, web_entries
 
+        resolved = await authorized_application_context(self.db, run_id)
+        if resolved is not None:
+            await install_application_tools(self, resolved)
+            return
         enabled = await web_authorized(self.db, run_id)
         web_names = {entry.name for entry in web_entries()}
         retained = tuple(entry for entry in self.catalog.entries if entry.name not in web_names)
@@ -311,6 +319,13 @@ class AgentFileToolService:
         attempt = await self.db.get(LlmModelAttempt, attempt_id)
         if attempt is None:
             raise ResourceNotFoundError("Model attempt")
+        from nexuspilot_api.features.identity.models.applications import RunApplicationContext
+        from nexuspilot_api.features.identity.models.platform_access import RunApiAccess
+
+        if (await self.db.get(RunApiAccess, attempt.run_id, populate_existing=True)
+            or await self.db.get(RunApplicationContext, attempt.run_id, populate_existing=True)):
+            # Configuration may be revoked after the model received its definitions.
+            await self.refresh_catalog(attempt.run_id)
         existing = await self.db.scalar(
             select(LlmModelToolCall).where(
                 LlmModelToolCall.attempt_id == attempt_id,
@@ -408,6 +423,10 @@ class AgentFileToolService:
 
     async def _execute_registered_tool(self, attempt, record, name, arguments):
         """Dispatch shared file, web and scoped memory operations with saved call identities."""
+        if name == "generate_memory":
+            from nexuspilot_api.features.memory.services.generation import generate_memory
+
+            return await generate_memory(self, attempt, record, arguments)
         if name == "request_user_input":
             from nexuspilot_api.services.user_interactions import create_interaction
 

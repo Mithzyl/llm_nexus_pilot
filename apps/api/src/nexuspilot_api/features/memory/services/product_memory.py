@@ -35,6 +35,13 @@ class MemoryFailure(Exception):
     """Expose a bounded error code without private content, storage paths or key material."""
 
 
+def contains_credentials(text: str) -> bool:
+    """Reject credentials in generated suggestions and stored facts without logging the text."""
+    return bool(scan_for_sensitive_input(text) or re.search(
+        r"\b(?:sk-|oc_sk_|tvly-|np_)[A-Za-z0-9_-]{12,}|密码\s*[:：=]", text
+    ))
+
+
 def sensitive_text(text):
     """Conservatively require confirmation for address, coordinate and private-event markers."""
     return bool(
@@ -286,6 +293,10 @@ class MemoryService:
                 if query and query.casefold() not in body["text"].casefold():
                     continue
                 item["text"] = body["text"]
+                if not for_model and self.entry == "native":
+                    item["source"] = body.get("source")
+                    item["source_run_id"] = row.source_run_id
+                    item["updated_at"] = row.updated_at.isoformat()
                 if body.get("app_data") is not None:
                     item["app_data"] = body["app_data"]
                 if body.get("typed_data") is not None:
@@ -362,6 +373,8 @@ class MemoryService:
             if await self.read(previous.request_uri) != request:
                 raise MemoryFailure("memory_request_conflict")
             result = dict(previous.result_json)
+            result.pop("tool_run_id", None)
+            result.pop("tool_action", None)
             if result.get("entry_id"):
                 result.setdefault("applied_version", result["version"])
                 latest = await self.db.scalar(
@@ -395,18 +408,15 @@ class MemoryService:
         if action in {"save", "propose", "confirm"} and not (parent.enabled and own.enabled):
             raise MemoryFailure("memory_disabled")
         text = request.get("text", "")
-        scanned = text + json.dumps([app_data, typed_data], ensure_ascii=False)
-        if scanned and (
-            scan_for_sensitive_input(scanned)
-            or re.search(
-                r"\b(?:sk-|oc_sk_|tvly-|np_)[A-Za-z0-9_-]{12,}|密码\s*[:：=]",
-                scanned,
-            )
-        ):
+        source = request.get("_source")
+        quotes = [s["quote"] for s in source["sources"]] if source else []
+        scanned = text + json.dumps([app_data, typed_data, *quotes], ensure_ascii=False)
+        if contains_credentials(scanned):
             raise MemoryFailure("memory_credentials_forbidden")
         sensitive = bool(
             request.get("sensitive")
             or sensitive_text(text)
+            or any(sensitive_text(quote) for quote in quotes)
             or app_data is not None
             or typed_data is not None
         )
@@ -456,6 +466,7 @@ class MemoryService:
                 body_uri=await self.put(
                     {
                         "text": text,
+                        **({"source": source} if source else {}),
                         **({"app_data": app_data} if app_data else {}),
                         **({"typed_data": typed_data} if typed_data else {}),
                     }
@@ -496,6 +507,10 @@ class MemoryService:
                     raise MemoryFailure("memory_confirmation_required")
                 body = await self.read(row.body_uri)
                 body["text"] = text
+                if self.entry == "native":
+                    # The previous revision retains its provenance, not a claim about this edit.
+                    body.pop("source", None)
+                    row.source_run_id = self.run_id
                 if app_data is not None:
                     body["app_data"] = app_data
                 if typed_data is not None:
@@ -585,7 +600,10 @@ class MemoryService:
                 scope_id=own.scope_id,
                 request_key=request["key"],
                 request_uri=await self.put(request),
-                result_json=result,
+                result_json=(
+                    {**result, "tool_run_id": self.run_id, "tool_action": action}
+                    if self.require_running else result
+                ),
             )
         )
         if self.require_running:

@@ -31,8 +31,34 @@ export type PersonalApiKeyCreated = PersonalApiKey & {
   key: string;
 };
 
+/** A browser display record never contains a raw App Key or its verification material. */
+export type ApplicationKey = Omit<PersonalApiKey, "api_key_id"> & {
+  key_id: string;
+  application_id: string;
+  interfaces: Array<"standard" | "ecosystem">;
+};
+
+export type ApplicationKeyInventory = {
+  application_id: string;
+  is_enabled: boolean;
+  token_limit: number | null;
+  requests_per_minute: number | null;
+  models: string[];
+  keys: ApplicationKey[];
+  usage: {
+    attempts: number;
+    input_tokens: number;
+    output_tokens: number;
+    held_tokens: number;
+    unconfirmed_attempts: number;
+  };
+};
+
 export type PersonalMemory = {
   entry_id: string;
+  source?: { text_origin: string; sources: {quote: string}[] } | null;
+  source_run_id?: string | null;
+  updated_at?: string;
   version: number;
   status: "active" | "candidate" | "forgotten";
   text?: string;

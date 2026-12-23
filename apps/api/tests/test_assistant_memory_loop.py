@@ -80,9 +80,14 @@ class AutomaticMemoryProvider:
 
 @pytest.mark.usefixtures("memory_key", "configured_application")
 async def test_app_agent_saves_then_recalls_without_manual_consent(resource_client, monkeypatch):
-    """Exercise saved tools and version receipts inline, independent of the local Worker setting."""
+    """Explicitly grant the legacy hosted entry; generation alone must never enable writes."""
+    from pydantic import SecretStr
+
     from nexuspilot_api.core.config import get_settings
 
+    config = json.loads(get_settings().app_tools_json.get_secret_value())
+    config["personal_assistant"]["capabilities"] = ["memory.hosted"]
+    monkeypatch.setattr(get_settings(), "app_tools_json", SecretStr(json.dumps(config)))
     monkeypatch.setattr(get_settings(), "workflow_execution_backend", "inline")
     headers = app_headers("personal_assistant", "auto-memory-user")
     created = await resource_client.post(

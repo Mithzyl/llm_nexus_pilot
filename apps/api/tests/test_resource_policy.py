@@ -51,6 +51,7 @@ APPLICATION_ROUTES = frozenset(
         ("POST", "/app/runs/{run_id}/agent-workflows"),
         ("GET", "/app/runs/{run_id}/agent-workflow"),
         ("GET", "/app/runs/{run_id}/diagnostics"),
+        ("GET", "/app/runs/{run_id}/memory-proposals"),
         ("GET", "/app/agent-workflows/{workflow_execution_id}"),
         ("GET", "/app/agent-workflows/{workflow_execution_id}/events"),
         ("GET", "/app/agent-workflows/{workflow_execution_id}/nodes"),
@@ -63,9 +64,10 @@ APPLICATION_ROUTES = frozenset(
         ("POST", "/app/agent-workflows/{workflow_execution_id}/cancel"),
     }
 )
-PERSONAL_KEY_MANAGEMENT_ROUTES = frozenset(
+BROWSER_KEY_ROUTES = frozenset(
     {
         ("GET", "/me/api-keys"),
+        ("GET", "/me/application-keys"),
         ("POST", "/me/api-keys"),
         ("DELETE", "/me/api-keys/{api_key_id}"),
     }
@@ -105,7 +107,7 @@ def test_all_business_methods_have_exactly_one_policy():
         OWNED_ROUTES,
         SHARED_ROUTES,
         APPLICATION_ROUTES,
-        PERSONAL_KEY_MANAGEMENT_ROUTES,
+        BROWSER_KEY_ROUTES,
     )
     assert actual == set().union(*groups)
     for left, right in combinations(groups, 2):
@@ -122,7 +124,7 @@ def test_independent_routes_install_their_required_authentication():
     """A classified route must actually retain the required App or browser dependency."""
     expected = {
         **dict.fromkeys(APPLICATION_ROUTES, authenticate_application),
-        **dict.fromkeys(PERSONAL_KEY_MANAGEMENT_ROUTES, get_authenticated_principal),
+        **dict.fromkeys(BROWSER_KEY_ROUTES, get_authenticated_principal),
     }
     found = set()
     for route in app.routes:
@@ -142,7 +144,7 @@ async def test_independent_routes_reject_missing_identity(resource_client, crede
     headers = {"X-Internal-API-Key": "test-internal-key-long-enough"}
     if credential == "invalid_bearer":
         headers["Authorization"] = "Bearer invalid-identity"
-    for method, path in sorted(APPLICATION_ROUTES | PERSONAL_KEY_MANAGEMENT_ROUTES):
+    for method, path in sorted(APPLICATION_ROUTES | BROWSER_KEY_ROUTES):
         response = await resource_client.request(
             method,
             concrete_path(path),
@@ -185,7 +187,7 @@ async def test_personal_key_cannot_manage_any_key_route(
     resource_client.cookies.clear()
     headers = {"Authorization": "Bearer " + created.json()["key"]}
     assert (await resource_client.get("/api/v1/auth/me", headers=headers)).status_code == 200
-    for method, path in sorted(PERSONAL_KEY_MANAGEMENT_ROUTES):
+    for method, path in sorted(BROWSER_KEY_ROUTES):
         path = path.replace("{api_key_id}", created.json()["api_key_id"])
         response = await resource_client.request(
             method,

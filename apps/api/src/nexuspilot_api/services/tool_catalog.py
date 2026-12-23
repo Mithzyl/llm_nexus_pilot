@@ -29,11 +29,32 @@ class RegisteredTool:
     execution_type: str = "internal"
     owner_application_id: str | None = None
     canonical_name: str | None = None
+    visibility: str = "native_only"
+    capability_id: str | None = None
+    interfaces: frozenset[str] = frozenset({"workspace"})
 
     def __post_init__(self) -> None:
         """Validate trusted schemas and execution bounds before advertising a built-in tool."""
         if not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", self.name):
             raise ValueError("Invalid tool name")
+        if self.visibility not in {"native_only", "public_ai", "restricted", "application_private"}:
+            raise ValueError("Unknown tool visibility")
+        if not self.interfaces or not self.interfaces <= {"workspace", "standard", "ecosystem"}:
+            raise ValueError("Invalid tool interface")
+        if self.visibility == "native_only" and self.interfaces != {"workspace"}:
+            raise ValueError("Workspace tools cannot be published")
+        if self.visibility == "public_ai" and (
+            self.risk_level != "read_only"
+            or self.execution_type != "internal"
+            or self.owner_application_id
+            or not self.capability_id
+            or not re.fullmatch(r"[a-z][a-z0-9_.]{0,63}", self.capability_id)
+        ):
+            raise ValueError("Only named read-only internal transformations can be public")
+        if self.visibility == "application_private" and (
+            not self.owner_application_id or self.interfaces != {"ecosystem"}
+        ):
+            raise ValueError("Application tools require an exact caller")
         if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", self.version):
             raise ValueError("Invalid tool version")
         if not self.description.strip() or len(self.description) > 2048:
@@ -56,7 +77,8 @@ class RegisteredTool:
         ):
             raise ValueError("Task containers require explicit Python execution capability")
         if self.execution_type == "remote_http" and (
-            not self.owner_application_id or not self.canonical_name
+            not self.owner_application_id
+            or not self.canonical_name
             or self.risk_level != "read_only"
         ):
             raise ValueError("Remote tools require ownership and read-only execution")

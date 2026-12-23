@@ -29,8 +29,13 @@ from nexuspilot_api.core.errors import (
 from nexuspilot_api.features.agent_runtime.services.workflow_execution_tasks import (
     workflow_execution_tasks,
 )
+from nexuspilot_api.features.identity.routers.account_linking import (
+    app_router as account_link_app_router,
+)
+from nexuspilot_api.features.identity.routers.application_keys import (
+    inventory_router as application_key_inventory_router,
+)
 from nexuspilot_api.features.identity.routers.application_runs import router as application_router
-from nexuspilot_api.features.identity.routers.account_linking import app_router as account_link_app_router
 from nexuspilot_api.features.identity.routers.authentication import router as authentication_router
 from nexuspilot_api.features.identity.routers.personal_api_keys import (
     router as personal_keys_router,
@@ -40,6 +45,7 @@ from nexuspilot_api.infrastructure.provider_registry import (
     create_price_catalog,
     create_provider_registry,
 )
+from nexuspilot_api.routers.standard_ai import router as standard_ai_router
 from nexuspilot_api.services.provider_endpoint_service import (
     load_enabled_provider_base_urls,
 )
@@ -80,16 +86,18 @@ app = FastAPI(
 )
 app.include_router(authentication_router)
 app.include_router(personal_keys_router)
+app.include_router(application_key_inventory_router)
 app.include_router(application_router)
 app.include_router(account_link_app_router)
 app.include_router(resource_routers.api_router)
+app.include_router(standard_ai_router)
 
 
 @app.exception_handler(RequestValidationError)
 async def validation_error_handler(request: Request, error: RequestValidationError):
     """Redact authentication validation inputs while preserving other API error contracts."""
 
-    if request.url.path.startswith("/api/v1/auth/"):
+    if request.url.path.startswith(("/api/v1/auth/", "/api/v1/internal/applications/")):
         return JSONResponse(
             status_code=422,
             content={"detail": "认证请求格式无效，请检查填写内容。"},

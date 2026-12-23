@@ -8,6 +8,11 @@ still require the current workspace identity. Owned entries validate every locat
 INTERNAL_ROUTES = frozenset(
     {
         ("POST", "/internal/prompt-scenes"),
+        ("PUT", "/internal/applications/{application_id}/access"),
+        ("POST", "/internal/applications/{application_id}/keys"),
+        ("GET", "/internal/applications/{application_id}/keys"),
+        ("DELETE", "/internal/applications/{application_id}/keys/{key_id}"),
+        ("GET", "/internal/applications/{application_id}/usage"),
         ("POST", "/users"),
         ("PATCH", "/users/{user_id}"),
         ("POST", "/internal/sessions/{session_id}/states"),
@@ -86,6 +91,7 @@ OWNED_ROUTES = frozenset(
         ("GET", "/projects/{project_id}/user-memories"),
         ("POST", "/projects/{project_id}/user-memories"),
         ("GET", "/runs/{run_id}/memory-settings"),
+        ("GET", "/runs/{run_id}/memory-changes"),
         ("GET", "/runs/{run_id}/user-memories"),
         ("POST", "/runs/{run_id}/user-memories"),
         ("POST", "/responses"),

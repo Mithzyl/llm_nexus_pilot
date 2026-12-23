@@ -4,15 +4,16 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { AuthenticationGate } from "../../components/auth/AuthenticationGate";
 import { getCurrentWorkspacePrincipal, nexusFetch, NexusApiError } from "../../lib/api";
+import { Icon } from "../../components/workspace/Icon";
+import { WorkspaceShell } from "../../components/workspace/WorkspaceShell";
+import { useApplicationKeys } from "../../components/settings/useApplicationKeys";
+import { applicationName } from "../../lib/key-display";
+import ui from "../../components/workspace/workspace.module.css";
+import styles from "./applications.module.css";
 import type { WorkspacePrincipal } from "../../lib/types";
 
 type ApplicationAccount = {application_id: string; external_user_id: string};
 type AccountLink = ApplicationAccount & {link_id: string; status: string; version: number};
-
-/** Display an approved App name without treating an unknown identifier as an HTML fragment. */
-function applicationName(id: string) {
-  return ({personal_assistant: "个人助手", retail: "零售助手"} as Record<string, string>)[id] ?? id;
-}
 
 /** Confirm a fragment-only App ticket and manage associations without sharing business data. */
 export default function AccountLinksPage() {
@@ -25,6 +26,8 @@ export default function AccountLinksPage() {
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const browser = principal?.authentication_method === "browser_session";
+  const inventory = useApplicationKeys(browser ? principal.user_id : undefined);
 
   useEffect(() => {
     let active = true;
@@ -44,7 +47,7 @@ export default function AccountLinksPage() {
       const next = new URLSearchParams(window.location.hash.slice(1)).get("ticket") ?? "";
       setPreview(null); setError(""); setLoading(true);
       if (next && !/^[A-Za-z0-9_-]{32,128}$/.test(next)) {
-        setError("绑定请求无效，请从应用重新发起。"); setLoading(false); return;
+        setTicket(""); setError("绑定请求无效，请从应用重新发起。"); setLoading(false); return;
       }
       setTicket(next);
     }
@@ -103,27 +106,73 @@ export default function AccountLinksPage() {
   }
 
   if (checking || !principal && !error) return <AuthenticationGate isChecking={checking} onAuthenticated={setPrincipal} />;
-  return <main className="authentication-page"><section className="authentication-panel account-links-panel">
-    <h1>应用账号关联</h1>
-    {principal && <p>当前 Nexus 账号：{principal.display_name}</p>}
-    {principal?.authentication_method !== "browser_session" ? <p role="alert">请使用真实账号登录后管理关联。</p> : <>
-      {loading && <p role="status">正在读取关联信息…</p>}
-      {preview && <section aria-label="待确认关联">
-        <h2>{applicationName(preview.application_id)}</h2><p>应用账号：{preview.external_user_id}</p>
-        <p>仅在这是你自己的账号时确认。关联不会合并历史数据，也不会自动共享记忆。</p>
-        <div className="settings-form-footer application-login-actions">
-          <button disabled={busy} onClick={() => void confirm()}>确认关联这两个账号</button>
-          <button disabled={busy} onClick={cancelPending}>取消</button>
-        </div>
-      </section>}
-      {!loading && !links.length && !preview && <p>尚无已关联账号。请从对应应用发起关联。</p>}
-      {links.map(item => <section key={item.link_id} className="account-link-item">
-        <h2>{applicationName(item.application_id)}</h2><p>应用账号：{item.external_user_id}</p>
-        <p>{item.status === "active" ? "已关联" : "已解除"}</p>
-        {item.status === "active" && <button disabled={busy} onClick={() => void revoke(item)}>解除关联</button>}
-      </section>)}
-    </>}
-    {notice && <p role="status">{notice}</p>}{error && <p role="alert">{error}</p>}
-    <Link href="/">返回工作台</Link>
-  </section></main>;
+  return <WorkspaceShell active="apps">
+    <div className={ui.reading}>
+      <header className={ui.heading}>
+        <div><h1>应用</h1><p>分别管理账号关联和应用接入权限。</p></div>
+      </header>
+      {error && <p className={styles.error} role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
+      {!browser ? <div className={ui.empty}>
+        <Icon name="lock" size={28}/><h2>需要登录个人账号</h2><p>本机模式不能确认账号关联或查看应用密钥。</p>
+      </div> : <>
+        {preview && <section aria-label="待确认关联" className={styles.pending}>
+          <h2>确认关联 · {applicationName(preview.application_id)}</h2>
+          <p>应用账号：{preview.external_user_id}</p>
+          <p>仅在这是你自己的账号时确认。关联不会合并历史数据，也不会自动共享记忆。</p>
+          <div className={styles.buttons}>
+            <button className={ui.primary} disabled={busy} onClick={() => void confirm()}>确认关联这两个账号</button>
+            <button className={ui.secondary} disabled={busy} onClick={cancelPending}>取消</button>
+          </div>
+        </section>}
+        <section className={styles.group} aria-label="应用账号关联">
+          <header><h2>关联的账号</h2>
+            <p>当前 Nexus 账号：{principal.display_name}。如需关联，请从对应应用发起。</p>
+          </header>
+          <div className={styles.rows}>
+            {loading && <p role="status">正在读取关联信息…</p>}
+            {!loading && !links.length && !error && !preview && <p className={styles.empty}>尚无已关联账号。</p>}
+            {links.map(item => <article key={item.link_id} className={styles.row}>
+              <Icon name="link" size={20}/>
+              <div><h3>{applicationName(item.application_id)}</h3>
+                <p>应用账号：{item.external_user_id}</p></div>
+              <span data-enabled={item.status === "active"}>{item.status === "active" ? "已关联" : "已解除"}</span>
+              {item.status === "active" && <button className={ui.textButton} disabled={busy}
+                onClick={() => void revoke(item)}>解除关联</button>}
+            </article>)}
+          </div>
+        </section>
+        <section className={styles.group} aria-label="应用接入权限">
+          <header>
+            <h2>有权查看的应用</h2>
+            <p>平台管理员按应用授权。账号关联不代表你能查看该应用的 Key。</p>
+          </header>
+          <div className={styles.rows}>
+            {inventory.loading ? <p role="status">正在核对授权…</p> : inventory.failed ?
+              <p role="alert" className={styles.error}>授权信息暂时不可用。<button
+                className={ui.textButton} onClick={inventory.refresh}>重试</button></p> :
+              inventory.items.length === 0 ? <p className={styles.empty}>暂无应用查看权限。</p> :
+                inventory.items.map(app => <article key={app.application_id} className={styles.row}>
+                  <Icon name="apps" size={20}/>
+                  <div><h3>{applicationName(app.application_id)}</h3>
+                    <p>只读 · {app.keys.length} 条密钥记录</p></div>
+                  <span data-enabled={app.is_enabled}>{app.is_enabled ? "已启用" : "已停用"}</span>
+                  <Link className={ui.secondary} href={`/settings/keys?view=apps&app=${encodeURIComponent(app.application_id)}`}>
+                    查看密钥<Icon name="open" size={14}/></Link>
+                </article>)}
+          </div>
+        </section>
+        <section className={styles.group} aria-label="应用记忆">
+          <header><h2>应用记忆</h2><p>这里只能查看由 Nexus 托管的内容。应用自己保存的记忆仍在应用内管理。</p></header>
+          <div className={styles.rows}>
+            {["personal_assistant", "retail"].map(entry =>
+              <Link key={entry} className={styles.memoryLink} href={`/settings/memory?entry=${entry}`}>
+                <Icon name="memory" size={20}/>{applicationName(entry)} · 托管记忆<Icon name="next" size={16}/>
+              </Link>
+            )}
+          </div>
+        </section>
+      </>}
+    </div>
+  </WorkspaceShell>;
 }

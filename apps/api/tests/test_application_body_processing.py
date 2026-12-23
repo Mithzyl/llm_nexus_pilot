@@ -220,6 +220,7 @@ def body_peer(monkeypatch):
                         "service_token": "body-private-token",
                         "base_url": f"http://127.0.0.1:{server.server_port}",
                         "operations": {},
+                        "capabilities": ["memory.generate"],
                         "response_processing_path": "/process",
                         "allow_local_http": True,
                     }

@@ -3,7 +3,16 @@ import type { UserFile } from "./user-files";
 export type ProjectSummary = {
   project_id: string;
   project_name: string;
+  updated_at?: string;
 };
+
+/** Sort only the loaded project names and leave the server's cursor and array untouched. */
+export function projectDirectory(items: ProjectSummary[], query: string, sort: "name" | "updated") {
+  const term = query.trim().toLocaleLowerCase();
+  return items.filter(item => item.project_name.toLocaleLowerCase().includes(term)).sort((a, b) =>
+    sort === "name" ? a.project_name.localeCompare(b.project_name, "zh-CN") :
+      (Date.parse(b.updated_at ?? "") || 0) - (Date.parse(a.updated_at ?? "") || 0));
+}
 
 export type ProjectFile = {
   project_file_id: string;

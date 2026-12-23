@@ -1,7 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createPersonalApiKey, listPersonalApiKeys, revokePersonalApiKey } from "../lib/api";
+import { createPersonalApiKey, listApplicationKeys, listPersonalApiKeys, revokePersonalApiKey } from "../lib/api";
 const originalFetch = globalThis.fetch;
+
+/** The server chooses which applications are visible; no chosen user or app goes in this URL. */
+test("requests only session-authorized application key records and follows personal pagination", async () => {
+  const urls: string[] = [];
+  globalThis.fetch = (async (input, init) => {
+    assert.equal(init?.credentials, "same-origin");
+    assert.equal(init?.cache, "no-store");
+    urls.push(String(input));
+    return Response.json([]);
+  }) as typeof fetch;
+  try {
+    await listApplicationKeys();
+    await listPersonalApiKeys(50);
+    assert.deepEqual(urls, ["/api/nexus/me/application-keys", "/api/nexus/me/api-keys?offset=50"]);
+  } finally { globalThis.fetch = originalFetch; }
+});
 
 test("loads and creates personal API keys through owner-scoped routes", async () => {
   const requests: Array<{ url: string; method: string | undefined; body: unknown }> = [];

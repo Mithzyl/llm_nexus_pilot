@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 from urllib.parse import unquote, urlsplit
 
 from pydantic import Field, SecretStr, model_validator
@@ -25,6 +25,11 @@ class Settings(BaseSettings):
     environment: str = "development"
     api_key: str = Field(default="local-development-key-change-me", min_length=16)
     app_tools_json: SecretStr = SecretStr("{}")
+    # App IDs -> exact Nexus browser account IDs. Login links never imply operator privileges.
+    application_key_viewers: dict[
+        Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")],
+        list[Annotated[str, Field(min_length=1, max_length=128)]],
+    ] = Field(default_factory=dict, repr=False)
     mcp_connections_json: SecretStr = SecretStr("{}")
     dynamic_python_enabled: bool = False
     memory_encryption_key: SecretStr | None = None

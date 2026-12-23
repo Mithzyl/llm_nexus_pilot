@@ -101,6 +101,23 @@ SOURCE_TYPES = {
 }
 
 
+def workspace_runs(user_id: str):
+    """Select visible Runs before pagination, including pre-policy App bindings in the exclusion."""
+    from nexuspilot_api.features.identity.models.applications import RunApplicationContext
+    from nexuspilot_api.features.identity.models.platform_access import RunApiAccess
+
+    return select(m.LlmRun.run_id).where(
+        m.LlmRun.user_id == user_id,
+        m.LlmRun.run_type != "standard_ai",
+        ~select(RunApplicationContext.run_id).where(
+            RunApplicationContext.run_id == m.LlmRun.run_id
+        ).exists(),
+        ~select(RunApiAccess.run_id).where(
+            RunApiAccess.run_id == m.LlmRun.run_id, RunApiAccess.interface != "personal"
+        ).exists(),
+    )
+
+
 async def require_resource_owner(db: AsyncSession, model, identifier: str, user_id: str) -> None:
     """Check persisted owner and, for App callers, exact Run mapping along the parent chain."""
     for _ in range(6):
@@ -109,6 +126,9 @@ async def require_resource_owner(db: AsyncSession, model, identifier: str, user_
             raise ResourceNotFoundError("Resource")
         mapping_id = db.info.get("authorized_application_mapping_id")
         run_id = getattr(record, "run_id", None)
+        if run_id and not mapping_id:
+            if not await db.scalar(workspace_runs(user_id).where(m.LlmRun.run_id == run_id)):
+                raise ResourceNotFoundError("Resource")
         if mapping_id and run_id:
             from nexuspilot_api.features.identity.models.applications import RunApplicationContext
 
@@ -191,14 +211,12 @@ def owned_list_statement(db: AsyncSession, statement, model):
     owner = db.info.get(OWNER_SESSION_KEY)
     if owner is None:
         return statement
-    if model in (m.User, m.LlmSession, m.LlmRun, m.LlmMemory, m.LlmKnowledgeDocument):
+    if model in (m.User, m.LlmSession, m.LlmMemory, m.LlmKnowledgeDocument):
         return statement.where(model.user_id == owner)
     if model is m.LlmProject:
         return statement.where(model.owner_user_id == owner)
-    if model in (m.LlmTask, m.LlmModelAttempt, m.LlmRunArtifact):
-        return statement.where(
-            model.run_id.in_(select(m.LlmRun.run_id).where(m.LlmRun.user_id == owner))
-        )
+    if model in (m.LlmRun, m.LlmTask, m.LlmModelAttempt, m.LlmRunArtifact):
+        return statement.where(model.run_id.in_(workspace_runs(owner)))
     raise RuntimeError("Unclassified owned list model")
 
 
@@ -232,15 +250,22 @@ async def authorize_resource_request(
     # Personal execute keys do not implicitly grant persistent memory mutation.
     db.info["memory_tools_allowed"] = principal.authentication_method != "personal_api_key"
     db.info["memory_api_entry"] = "native"
-    if (policy in {("POST", "/me/instructions"), ("POST", "/runs/{run_id}/shared-memory-disclosures"),
-                   ("POST", "/me/memory-shares"), ("POST", "/me/memory-shares/revoke"),
-                   ("POST", "/runs/{run_id}/user-memories"), ("POST", "/me/user-memories"),
-                   ("POST", "/projects/{project_id}/user-memories")}
-            and not db.info["memory_tools_allowed"]):
+    if policy in {
+        ("POST", "/me/instructions"),
+        ("POST", "/runs/{run_id}/shared-memory-disclosures"),
+        ("POST", "/me/memory-shares"),
+        ("POST", "/me/memory-shares/revoke"),
+        ("POST", "/runs/{run_id}/user-memories"),
+        ("POST", "/me/user-memories"),
+        ("POST", "/projects/{project_id}/user-memories"),
+    } and not db.info["memory_tools_allowed"]:
         raise HTTPException(403, "个人 Key 尚未授予记忆管理权限。")
     if principal.authentication_method == "personal_api_key":
+        db.info["platform_key_id"] = principal.api_key_id
         if request.method == "POST" and route.endswith("/interactions/{interaction_id}/reply"):
-            raise HTTPException(403, "个人 Key 不能代替用户回答或批准。")
+            raise HTTPException(
+                403, "个人 Key 不能代替用户回答或批准。"
+            )
         required = "read" if request.method in {"GET", "HEAD"} else "execute"
         if required not in principal.scopes:
             raise HTTPException(403, "Personal API key permission is insufficient")

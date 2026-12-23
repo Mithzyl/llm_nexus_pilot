@@ -116,3 +116,13 @@ export async function reconcilePendingSubmissions(
   }
   return remaining;
 }
+
+/** After successful reconciliation, keep the last finished conversation visible on home reload.
+ * Active or unknown submissions take precedence; this only selects a read-only restoration target.
+ */
+export function completedSubmissionSessionId(
+  candidates: PendingSubmission[], remaining: PendingSubmission[],
+): string | null {
+  if (remaining.length) return null;
+  return candidates.at(-1)?.sessionId ?? null;
+}

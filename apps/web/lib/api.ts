@@ -1,4 +1,5 @@
 import type {
+  ApplicationKeyInventory,
   AgentWorkflowCreate,
   AgentWorkflowNodeResult,
   AgentWorkflowResult,
@@ -97,8 +98,13 @@ export function logoutCurrentUser(): Promise<void> {
 }
 
 /** Load only credential metadata owned by the browser-authenticated user. */
-export function listPersonalApiKeys(): Promise<PersonalApiKey[]> {
-  return nexusFetch<PersonalApiKey[]>("me/api-keys");
+export function listPersonalApiKeys(offset = 0): Promise<PersonalApiKey[]> {
+  return nexusFetch<PersonalApiKey[]>(offset ? `me/api-keys?offset=${offset}` : "me/api-keys");
+}
+
+/** Let the current login session determine the complete read-only App inventory. */
+export function listApplicationKeys(): Promise<ApplicationKeyInventory[]> {
+  return nexusFetch<ApplicationKeyInventory[]>("me/application-keys");
 }
 
 /** Create one personal credential; the plaintext response is never persisted by this module. */
@@ -136,11 +142,15 @@ export function listProductMemories(projectId?: string, offset = 0, entry = "nat
 }
 
 /** Submit an explicit versioned user action; no identity or source-trust flags are accepted. */
-export function mutateProductMemory(command: MemoryCommand, projectId?: string, entry = "native"): Promise<unknown> {
-  return nexusFetch(`${memoryBase(projectId)}/user-memories${entry === "native" ? "" : `?entry=${encodeURIComponent(entry)}`}`, {
+export async function mutateProductMemory(command: MemoryCommand, projectId?: string, entry = "native"): Promise<unknown> {
+  const result = await nexusFetch<{entry_id?: string}>(`${memoryBase(projectId)}/user-memories${entry === "native" ? "" : `?entry=${encodeURIComponent(entry)}`}`, {
     method: "POST",
     body: JSON.stringify({ ...command, scope: projectId ? "project" : "personal" }),
   });
+  if (typeof window !== "undefined" && entry === "native" && result.entry_id) {
+    window.dispatchEvent(new CustomEvent("nexus-memory-change", {detail: result.entry_id}));
+  }
+  return result;
 }
 
 /**

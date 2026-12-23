@@ -464,6 +464,13 @@ class ModelInvocationService:
                         event=public_event,
                     )
                 yield public_event
+        except GeneratorExit:
+            # A stream consumer may close between chunks without cancelling a pending read.
+            # Only an unfinished dispatch becomes unknown; persisted usage is never replaced.
+            if provider_dispatch_may_have_started and model_attempt.status == AttemptStatus.STARTED:
+                with CancelScope(shield=True):
+                    await self._mark_model_attempt_outcome_unknown(model_attempt)
+            raise
         except asyncio.CancelledError as exc:
             with CancelScope(shield=True):
                 if provider_dispatch_may_have_started:
@@ -665,7 +672,13 @@ class ModelInvocationService:
                 else None
             ),
         )
+        from nexuspilot_api.features.identity.services.application_usage import reserve_attempt
+
+        reservation = await reserve_attempt(self.db_session, model_attempt, request)
         self.db_session.add(model_attempt)
+        if reservation:
+            await self.db_session.flush()
+            self.db_session.add(reservation)
         await self.db_session.commit()
         try:
             raw_request = payload.model_dump(mode="json", exclude={"idempotency_key"})
@@ -754,11 +767,22 @@ class ModelInvocationService:
             ),
             object_storage=self.storage,
         )
-        provider_messages = [
-            Message(role=MessageRole(message.role), content=message.content)
-            for message in context_build.messages
-            if message.role != "system"
-        ]
+        from nexuspilot_api.features.memory.services.context_memory import (
+            MEMORY_LEVELS,
+            hydrate_memory,
+        )
+
+        memory = await hydrate_memory(self.db_session, self.storage, context_build)
+        provider_messages = []
+        for message in context_build.messages:
+            if message.role == "system":
+                continue
+            content = message.content
+            if message.source_type in MEMORY_LEVELS:
+                content = memory.get(message.source_id)
+                if content is None:
+                    continue  # No longer active, enabled, authorized or the same revision.
+            provider_messages.append(Message(role=MessageRole(message.role), content=content))
         system_instructions = [
             message.content for message in context_build.messages if message.role == "system"
         ]

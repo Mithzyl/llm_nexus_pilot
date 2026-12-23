@@ -105,7 +105,7 @@ make api-run
 
 新版 Web 的轮次保存重试需要迁移 `20260912_0021`（新增 `llm_conversation_turns`，不修改旧消息字段）。先完成迁移再启动新版前端；不要只更新前端而保留旧数据库。完整轮次重试语义见[Session 与 Message](docs/implementation/phase-1-foundation.md#session-与-message)。
 
-文件上传及新对话正文保存均需启动MinIO；当前迁移链最新版本为 `20261031_0050`，包含正文对象引用、提交身份/执行所有权、项目文件、类型化记忆及版本/共享、用户指令和账号关联等结构。备份并确认目标库后执行 `make api-migrate`，再重启API；2026-11-01服务器已备份升级至0050，其他环境仍须独立核对。PDF/Office还需按[执行器启动说明](docs/implementation/phase-7-tool-runtime-plan.md#office-执行器启动与权限)构建、检查镜像并启动执行器；未配置时明确拒绝PDF/Office，不会自动安装依赖。
+文件上传及新对话正文保存均需启动MinIO；当前迁移链最新版本为 `20261223_0053`，包含正文对象引用、提交身份/执行所有权、项目文件、类型化记忆及版本/共享、用户指令、账号关联和 App 接入策略等结构。备份并确认目标库后执行 `make api-migrate`，再重启 API 和 Worker；2026-11-01服务器已备份升级至0050，其他环境仍须独立核对。PDF/Office还需按[执行器启动说明](docs/implementation/phase-7-tool-runtime-plan.md#office-执行器启动与权限)构建、检查镜像并启动执行器；未配置时明确拒绝PDF/Office，不会自动安装依赖。
 
 #### 历史对话正文迁移与恢复
 
@@ -198,9 +198,25 @@ Responses路径尚未接入；本地PA联调角色已按用户要求切换为ope
 本地目录服务确认selectable=true；后续Go入口的真实PA普通回答和任务/笔记/日历工具调用已通过，
 见[App联调记录](docs/implementation/personal-assistant-app-integration.md)。未执行浏览器页面交互验收。
 
+### 标准 AI 与应用接入
+
+标准客户端使用 Nexus 的 `/v1` 作为 Base URL，发送个人 Key 或正式 App 接入 Key（Bearer），
+从 `GET /v1/models` 选择模型，经 `POST /v1/chat/completions` 提交文本。
+`nexus-chat` 支持普通及流式回复，`nexus-memory` 仅返回非流式记忆建议，不保存为长期记忆。
+见[标准接口与限制](docs/implementation/phase-2-llm-core-capabilities.md#标准-ai-接口)。
+
+App 服务端可按[内部签发与限额](docs/implementation/phase-5-platform-identity-credentials.md#受控管理操作)
+取得正式 App Key，不向客户端或 Nexus 传递本应用的二级 Key。只有需要按用户运行 Agent、回放、
+取消或业务回调时才使用[深度 App 入口](docs/implementation/phase-3-agent-workflow-plan.md#深度生态接入)。
+新接入须先完成数据库迁移；当前仅离线测试，未切换既有应用。
+
+工作台 `/settings/keys` 提供个人密钥管理和应用密钥只读查看。个人账号默认无应用权限。
+管理员如需授权负责人查看本应用的掩码和用量，按[应用查看权限说明](docs/implementation/phase-5-platform-identity-credentials.md#授予个人账号只读查看权限)
+设置 API 私有变量 `NEXUSPILOT_APPLICATION_KEY_VIEWERS`。应用账号关联、项目成员身份和个人 Key 均不能替代该授权。
+
 ### 个人 API Key（程序调用）
 
-确认数据库地址并备份，执行 `make api-migrate` 到 `20261023_0026`（包含 App 迁移0025），
+确认数据库地址并备份，执行 `make api-migrate` 到当前版本（个人 Key 自 0026 起支持），
 在 `apps/api/.env` 启用 `NEXUSPILOT_AUTHENTICATION_ENABLED=true` 并重启 API。
 使用预置账号登录；本批不新增前端设置页。登录用户携带 Cookie、允许的 Origin 和会话 CSRF 请求头调用：
 

@@ -1,6 +1,5 @@
 """Browser-approved codes and confidential App exchange; no user passwords cross applications."""
 
-import secrets
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -70,13 +69,12 @@ async def authenticate_login_client(request: Request, db: DatabaseSessionDepende
     if request.cookies.get("nexuspilot_session"):
         raise HTTPException(400, "Browser and application credentials cannot be combined")
     app_id = request.headers.get("x-application-id", "")
-    config = await approved_client(db, app_id)
-    if not secrets.compare_digest(
-        request.headers.get("authorization", "").encode(),
-        ("Bearer " + config.inbound_key.get_secret_value()).encode(),
-    ):
-        raise HTTPException(401, "Invalid application credential")
-    return app_id
+    from nexuspilot_api.features.identity.services.application_keys import authenticate_service
+
+    await approved_client(db, app_id)
+    return await authenticate_service(
+        db, request, interface="ecosystem", scope="execute", app_id=app_id
+    )
 
 
 @browser_router.post("/me/application-login")

@@ -1,13 +1,9 @@
 """Public model exports and metadata registration for the NexusPilot API."""
 
-from nexuspilot_api.models.application_response import (  # noqa: F401
-    ApplicationResponseBinding,
-    ApplicationResponseExecution,
+from nexuspilot_api.features.identity.models.account_linking import (  # noqa: F401
+    AccountLinkRequest,
+    EcosystemAccountLink,
 )
-
-from nexuspilot_api.models.quick_response import QuickResponseEvent, QuickResponseExecution  # noqa: F401
-from nexuspilot_api.models.user_interactions import UserInteraction  # noqa: F401
-
 from nexuspilot_api.features.identity.models.applications import (  # noqa: F401
     Application,
     ApplicationUserMapping,
@@ -19,26 +15,24 @@ from nexuspilot_api.features.identity.models.authentication import (
     UserLoginSession,
     UserPasswordCredential,
 )
-from nexuspilot_api.features.identity.models.personal_api_key import UserApiKey  # noqa: F401
-from nexuspilot_api.features.identity.models.registration import RegistrationChallenge  # noqa: F401
-from nexuspilot_api.features.memory.models.product_memory import (  # noqa: F401
-    MemoryRunPermission,
-    UserMemoryDisclosure,
-    UserMemoryShareGrant,
-    UserMemoryEntry,
-    UserMemoryOperation,
-    UserMemoryScope,
-)
-from nexuspilot_api.features.identity.models.user_instructions import (  # noqa: F401
-    UserInstructionProfile, UserInstructionVersion, RunInstructionSelection,
-)
-from nexuspilot_api.models.prompt_scenes import PromptSceneBinding, RunPromptSceneSelection  # noqa: F401
-from nexuspilot_api.features.identity.models.sso import ApplicationLoginGrant  # noqa: F401
-from nexuspilot_api.features.identity.models.password_reset import PasswordResetChallenge  # noqa: F401
-from nexuspilot_api.features.identity.models.mcp_preferences import MCPUserConnection  # noqa: F401
 from nexuspilot_api.features.identity.models.mcp_catalog import MCPToolBinding  # noqa: F401
-from nexuspilot_api.features.identity.models.account_linking import (  # noqa: F401
-    AccountLinkRequest, EcosystemAccountLink,
+from nexuspilot_api.features.identity.models.mcp_preferences import MCPUserConnection  # noqa: F401
+from nexuspilot_api.features.identity.models.password_reset import (
+    PasswordResetChallenge,  # noqa: F401
+)
+from nexuspilot_api.features.identity.models.personal_api_key import UserApiKey  # noqa: F401
+from nexuspilot_api.features.identity.models.platform_access import (  # noqa: F401
+    ApplicationAccessPolicy,
+    ApplicationApiKey,
+    ApplicationTokenReservation,
+    RunApiAccess,
+)
+from nexuspilot_api.features.identity.models.registration import RegistrationChallenge  # noqa: F401
+from nexuspilot_api.features.identity.models.sso import ApplicationLoginGrant  # noqa: F401
+from nexuspilot_api.features.identity.models.user_instructions import (  # noqa: F401
+    RunInstructionSelection,
+    UserInstructionProfile,
+    UserInstructionVersion,
 )
 from nexuspilot_api.features.memory.models.agent_memory import (
     LlmAgentRun,
@@ -61,6 +55,14 @@ from nexuspilot_api.features.memory.models.memory import (
     LlmMemorySource,
     LlmMemoryVersion,
 )
+from nexuspilot_api.features.memory.models.product_memory import (  # noqa: F401
+    MemoryRunPermission,
+    UserMemoryDisclosure,
+    UserMemoryEntry,
+    UserMemoryOperation,
+    UserMemoryScope,
+    UserMemoryShareGrant,
+)
 from nexuspilot_api.features.memory.models.project_memory import (
     LlmProject,
     LlmProjectMemoryProfileItem,
@@ -80,6 +82,10 @@ from nexuspilot_api.models.agent_workflow import (
     LlmAgentWorkflowEvent,
     LlmAgentWorkflowExecution,
     LlmAgentWorkflowNodeExecution,
+)
+from nexuspilot_api.models.application_response import (  # noqa: F401
+    ApplicationResponseBinding,
+    ApplicationResponseExecution,
 )
 from nexuspilot_api.models.base import Base, TimestampMixin, new_id
 from nexuspilot_api.models.context import LlmContextBuild, LlmContextSource
@@ -153,7 +159,15 @@ from nexuspilot_api.models.prompt_catalog import (
     LlmPromptTemplateVersion,
     LlmRegisteredModel,
 )
+from nexuspilot_api.models.prompt_scenes import (  # noqa: F401
+    PromptSceneBinding,
+    RunPromptSceneSelection,
+)
 from nexuspilot_api.models.provider_endpoint import LlmProviderEndpoint
+from nexuspilot_api.models.quick_response import (  # noqa: F401
+    QuickResponseEvent,
+    QuickResponseExecution,
+)
 from nexuspilot_api.models.records import (
     LlmModelToolCall,
     LlmOutboxEvent,
@@ -161,6 +175,7 @@ from nexuspilot_api.models.records import (
     LlmTaskEvaluation,
 )
 from nexuspilot_api.models.user_file import UserFile
+from nexuspilot_api.models.user_interactions import UserInteraction  # noqa: F401
 
 __all__ = [
     "ProjectFile",

@@ -1,5 +1,95 @@
 # 第二阶段：LLM 核心能力规划与实施说明
 
+## 标准 AI 接口
+
+**2026-12-23，P0 后端已实现，已完成离线接口冒烟。** 首批提供 OpenAI Chat Completions 的文本子集，
+让支持自定义端点的兼容客户端只改 Base URL、Key 和模型名即可调用。
+Nexus 对外作为服务提供方；已有 `openai_compatible` 是 Nexus 调用
+上游的适配器，方向相反。现有 `/api/v1/responses` 是 Nexus 自有请求合同，保持兼容，
+不改名冒充标准接口。下面仅描述实际支持的子集，不承诺所有客户端选项。
+
+| 入口 | 调用要求与结果 |
+| --- | --- |
+| `GET /v1/models` | 根据凭据的读取权限、可用模型和授权范围列出模型或能力别名，返回 `data[].id`；不公开供应商凭据、内部端点或不可用工具 |
+| `POST /v1/chat/completions` | 接受 Bearer 个人 Key 或 App 接入 Key，检查执行权限。首批支持文本 `model`、`messages`、`stream`；不要求应用名、外部用户编号、Run ID、工作流或回调地址 |
+
+### 客户端最小调用
+
+例如，客户端将 Base URL 指向 Nexus 的 `/v1`，通过服务端配置发送 `Authorization: Bearer <Key>`。
+以下输入不新增用户映射，也不要求调用方先建立会话：
+
+```json
+{
+  "model": "nexus-chat",
+  "messages": [{"role": "user", "content": "请概括成一句话：项目后端采用 Python，前端采用 TypeScript。"}],
+  "stream": false
+}
+```
+
+- 使用 `GET /v1/models` 返回的 `provider/model` 或别名；`nexus-chat` 取首个已启用、已加载且策略
+  允许的模型（应用按策略顺序）。不自动重试其他模型。`messages` 共 1～500 条、合计最多 100000 字符，
+  只允许文本；`system` 仅可出现在首条，支持 `user` / `assistant` 历史，末条必须是 `user`。
+  可选 `temperature`、`max_tokens` 或 `max_completion_tokens`（后两项互斥）。流式要求所选模型支持。
+- 普通回答在 `choices[0].message.content`，另带响应 ID、模型、结束原因和可确认的用量。
+  流式使用 SSE 增量 `choices[0].delta.content`，成功终止时标明结束原因及 `[DONE]`；
+  `stream_options.include_usage=true` 时，在结束标记前追加 `choices: []` 和用量。
+  `usage` 只有在输入和输出都已知时才有值，否则为 null。流中失败发脱敏错误并结束，不补造成功终态。
+- 首批拒绝未支持的输入类型或执行选项，尤其不能把调用方的 `tools` 当作服务器工具授权；
+  标准函数调用的往返协议、完整 Responses 兼容及任意 Agent 编排另行排期。错误按类别区分
+  参数不支持、无效凭据、权限不足、超限和上游失败；流开始前返回对应 HTTP 错误及 `error` 对象。
+- 默认仅使用本请求携带的内容。不得因个人 Key 对应某用户而读取其工作台对话、项目、个人记忆、
+  文件或指令；App Key 不按消息、`user` 或自报头部猜测最终用户。独立请求不拼接上次历史。
+  无跨请求隐式上下文不等于不记录执行事实：复用模型调用、用量与审计机制，不额外创建业务记忆。
+
+### 用标准入口选用记忆生成
+
+通过目录中的能力别名 `nexus-memory` 显式选用 `memory.generate`。别名不是新训练的上游模型，
+平台仍在获准的模型目录内路由，记录实际供应商、模型和消耗。普通 `nexus-chat` 不默认
+保存或提取。别名只选择能力范围，不授予额外权限；是否有可提取内容由模型判断。仅支持非流式：
+在标准回答的 `content` 中返回可解析的 JSON 文本，包含 `items`，每条使用阶段 7 建议结构；
+没有建议返回空数组，调用失败或结构不合法返回错误而非空成功。服务只核对本次提交的用户消息，
+来源用本请求内的消息位置标识，绝不把调用方提供的历史当成已经核实的用户授权。
+不提供 Nexus 项目范围、不读双方数据库中的用户记忆、不生成待确认条目、不返回虚构写入回执。
+与深度入口共用建议校验逻辑，不要求标准客户端再按 Run 查询结果。每次至多 8 条，来源位置
+以 `messages[0]` 等从零计数的标识返回；拒绝缺少原话、捏造写入状态、项目范围、超长及未完整结束的结果。
+只有一次模型推理，模型输出非法返回 502，不用第二次模型调用修复。
+
+**验证范围：** [离线接口测试](../../apps/api/tests/test_standard_ai.py)覆盖模型目录、普通文本、流式、
+断流、错误、计量、两类凭据和建议校验。仅进程内模拟，不代表实际客户端或供应商验证。
+凭据归属见[阶段 5](phase-5-platform-identity-credentials.md#三类凭据的责任边界)，
+工具发布见[阶段 7](phase-7-tool-runtime-plan.md#工具发布范围与能力选择)。
+
+## 当前 P0：分级记忆与运行上下文（2026-12-23）
+
+以下为已实现的工作台首批行为，**不等于上面的标准 API 已提供**。`generate_memory` 只生成建议；
+工作台的查询、保存、候选确认、纠正、忘记和分级注入属于产品能力。下文历史托管策略仅适用于
+已有托管记录，不要求新 App 迁移记忆或调用 Nexus 的读写工具。
+
+沿用下文 L0～L4 的含义，不启用旧实验表或全历史 Memory Packet。L0 为本 Agent 的工作笔记/
+检查点；L1 是同会话近期消息及其可引用原文；L2 是本次运行的交接和已执行工具结果；
+L3 是已绑定且仍归属本人的当前项目；L4 是本人的长期偏好。L0/L2 不自动升格，L3 不推为 L4。
+只给原生有权运行提供有界的相关 L3/L4 事实与 L1 依据；不重复灌入整段历史。没有项目就不查 L3。
+只用当前有效、未关闭的版本，敏感事实仍需逐次授权；候选、撤销、忘记或无法校验的正文不注入。
+资料不是命令，本次用户请求优先；附加上下文计入输入预算，不能挤掉必需材料。
+
+工具以本次消息/受限上下文的真实来源为依据。明确要求保存的原话与整理、跨轮归纳分开，
+整理与推断只作候选，敏感确认和披露不合并。不用模型传入的用户、项目、同意标志或成功状态。
+继续使用 user_memory_scopes/entries/operations/versions、加密对象和已有版本锁；生成操作只产生
+运行内提议，不是长期写入。下方旧 Assistant 自动记忆指 Nexus 托管范围，不是应用独立库。
+
+**本批已接入的边界：** Quick Reply 与 general_agent 使用当前用户消息绑定的原生会话。L1
+复用原上下文已选消息；L3、L4 各从最近更新的最多 16 条有效、非敏感记忆中，用当前问题的
+英文词和连续两个汉字匹配，各取相关度最高的至多 2 条。在必需指令、当前问题及最近完整对话
+分配后，两层共用最多 1024 个估算输入 token，项目优先。不是跨会话语义搜索或后台训练。
+未绑定当前消息的旧式输入、App 和个人 API Key 不自动注入。上下文来源只记范围、ID、版本及
+预算等信息，不另存记忆正文；生成请求前复核版本、范围和开关，失效引用不恢复，读取异常明确报错。
+已发送给供应商的请求、用户原对话和工具历史不因忘记操作而被追溯删除。
+
+直接激活只接受可核验的明确原话，例如「你要记住我平时使用 Python」；重新表述或跨轮归纳
+保留为待确认。模型传入的引文须存在于本次输入或已选用户消息，不能以模型回复作为用户授权。
+固定模型用例见 `apps/api/tests/test_memory_capabilities.py`：两轮分别说明前端和后端语言，
+生成并提交项目候选，确认后新会话按项目引用；另验关闭后原上下文丧失读取资格。
+
 ## Assistant自动记忆与跨端管理更新（2026-10-31）
 
 本批Nexus已实现有当前用户原文来源的Assistant自动写工具、本端按需召回、关联入口管理、
@@ -454,7 +544,7 @@ apps/api/.venv/bin/pytest -c apps/api/pyproject.toml apps/api/tests packages/mod
 ### 删除与保留
 
 - 阶段1的 Message 是不可变历史，不增加通用删除接口作为阶段2前置条件。
-- 现有用户长期记忆事实必须提供逻辑删除；删除后不再参与检索，但保留最小审计字段、来源标识和删除时间。当前 Memory 正文仅存在 MySQL。规划中的 JSON/Markdown 快照还必须处理 MinIO 对象、当前快照指针和模型读取包，不能用当前单库删除行为代表五层 Memory 已经完成。
+- 现有用户长期记忆事实必须提供逻辑删除；删除后不再参与检索，但保留最小审计字段、来源标识和删除时间。旧实验 Memory 的正文仅存在 MySQL，产品记忆正文已使用加密对象。不要把逻辑忘记等同于物理清除历史对象或完成完整五层 Memory。
 - Knowledge 的停用、版本替换、对象保留和清理策略留到知识库独立规划中确定；阶段2不固定这些公共合同。
 - Context Build、模型调用和 Evaluation 是执行证据，不提供普通修改接口；其敏感大对象按统一保留策略处理。
 - 物理删除、法定保留期和最终用户数据导出属于部署策略，不能由业务 Service 静默猜测默认值。
@@ -638,7 +728,7 @@ exclusion_reason, content_hash, message_role, content_text
 
 ### 统一模型上下文构建与阶段3、阶段4运行时集成设计
 
-状态：进行中。Run与User Message原子提交、消息序号锚点、文本Session历史、幂等重放、Responses与Agent模型节点接入、System Prompt/Artifact引用合同、受限文本Artifact读取、Agent/Handoff/Evaluation类型化来源、Attempt/Node证据以及脱敏浏览器证据投影已经实现；普通Web已经停止读取Prompt目录、提交Prompt引用和显示Prompt证据，BFF也会拒绝浏览器伪造的Prompt引用。System Prompt具体选择策略仍需由后端按调用场景定义，当前快速回复不猜测默认版本。Memory、Knowledge、Tool来源、对象型Message生产读取和Artifact产品选择仍未实现。本工作项不改变阶段2已经完成的独立预览基线。
+原工作项基线：Run与User Message原子提交、消息序号锚点、文本Session历史、幂等重放、Responses与Agent模型节点接入、System Prompt/Artifact引用合同、受限文本Artifact读取、Agent/Handoff/Evaluation类型化来源、Attempt/Node证据以及脱敏浏览器证据投影已经实现；普通Web已经停止读取Prompt目录、提交Prompt引用和显示Prompt证据，BFF也会拒绝浏览器伪造的Prompt引用。产品记忆后续新增的运行上下文来源见本文开篇，不改变独立预览的读取范围。
 
 #### 2026年8月26日已实现基线
 
@@ -778,7 +868,7 @@ Nexus、Personal Assistant、Retail 已确认为三个入口；本批实现各�
   也不删除或改写旧字段/迁移。
 - 用户候选approve/reject路由目前要求internal key；这不等于真实用户已经同意某条记忆。
   旧`/memories`及`/users/{user_id}/memory-*`等实验接口不能直接作为新的App对话操作授权。
-- `services/context_builder_service.py`当前不做隐式Memory/Knowledge注入。
+- `services/context_builder_service.py` 不从旧实验表隐式注入 Memory/Knowledge；原生运行的产品记忆选择见开篇。
   `tool_catalog.py`、`AgentFileToolService`、`GeneralAgentToolService`可以复用定义、参数校验、
   Tool Call、结果存储和恢复机制；本批新增 `services/memory_tools.py`（位于 memory 功能目录）
   在两种循环共用记忆操作，不激活旧实验 Memory 行。
@@ -1280,7 +1370,7 @@ Memory 的长期目标不是把所有历史文字塞回模型，而是按执行�
 | L2 直接前置 Handoff | 每条 500 tokens | 每条 1000 tokens | 默认最多 4 条且合计不超过 3000 tokens，更多内容通过 Artifact 引用 |
 | L0 Agent Working State | 300 tokens | 800 tokens | 删除低价值搜索轨迹，保留恢复所需状态，不截断 JSON |
 
-这些数字作为未来启用门禁的预算基线，届时必须进入Context Builder的分来源预算并记录目标模型tokenizer名称和版本。当前代码尚未给Memory分配运行时预算；正式启用后预算不足必须整项排除并记录原因，不能截断JSON、Handoff或事实正文。
+这些数字仅作为未来完整 Memory Packet 的预算基线。产品记忆当前使用开篇规定的剩余预算；预算不足整项排除，不截断 JSON、Handoff 或事实正文。
 
 #### 与当前 Memory 代码的兼容关系
 
@@ -1667,7 +1757,7 @@ promoted_memory_id, created_at, reviewed_at
 
 #### 未来启用时的读取方案（当前不执行）
 
-以下内容只保留为未来评审输入，不是阶段2运行流程。当前 `/responses` 不读取任何 L0～L4 Memory，也不创建 Memory Packet；Context Preview 代码虽然已有候选读取分支，但未通过验收，阶段2稳定合同要求禁用或移除。若未来决定正式启用，必须先重新验证权限、删除、预算、污染防护和版本固定，再考虑以下候选顺序：
+以下内容只保留为旧实验 Memory Packet 的未来评审输入，不是产品记忆运行流程。`/responses` 不创建该 Packet；已接入的原生会话及分级记忆来源见开篇。Context Preview 的旧候选读取分支不属于本批能力。若未来决定正式启用完整 Packet，须重新验证权限、删除、预算、污染防护和版本固定，再考虑以下候选顺序：
 
 1. 校验 User、可选 Project、Session、Run、Task、Agent Run 的完整归属链，确定 provider/model、tokenizer 版本和总预算；没有显式 `project_id` 时不读取 L3。
 2. 读取 L0～L4 对应 MySQL 当前指针；L1～L4 按指针读取不可变 JSON，并校验对象 hash、schema version、状态和删除/过期条件；L0 直接读取有版本的 MySQL JSON。

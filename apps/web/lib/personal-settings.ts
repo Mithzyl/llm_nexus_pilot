@@ -8,6 +8,8 @@ export function personalAccountInitial(displayName: string): string {
 export function memoryErrorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : "";
   const labels: Record<string, string> = {
+    memory_share_target_unavailable: "此应用的托管记忆不可用，请检查账号关联和应用状态。",
+    memory_not_allowed: "没有权限访问这个记忆范围。",
     memory_disabled: "记忆已关闭，请先开启后再新增或确认。",
     memory_confirmation_required: "此内容需要你明确确认敏感信息保存。",
     memory_version_conflict: "这条记忆或设置已改变，请刷新后再操作。",

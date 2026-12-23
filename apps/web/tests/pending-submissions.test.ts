@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createGeneralAgentWorkflowRequest } from "../lib/agent-workflow";
-import { reconcilePendingSubmissions, finishPendingSubmission, readPendingSubmissions, savePendingSubmission, quickResponseRequest,
+import { completedSubmissionSessionId, reconcilePendingSubmissions, finishPendingSubmission, readPendingSubmissions, savePendingSubmission, quickResponseRequest,
   type PendingSubmission } from "../lib/pending-submissions";
+
+/** A terminal turn discovered during home reload still identifies the conversation to display. */
+test("home recovery retains the completed conversation without overriding pending work", () => {
+  const records = ["older", "latest"].map(id => ({sessionId:id}) as PendingSubmission);
+  assert.equal(completedSubmissionSessionId(records, []), "latest");
+  assert.equal(completedSubmissionSessionId(records, [records[0]]), null);
+  assert.equal(completedSubmissionSessionId([], []), null);
+});
 
 /** Reconcile exact turn keys, never the latest Run of a shared conversation. */
 test("recovery removes only confirmed terminal turns and preserves unknown and active submissions", async () => {

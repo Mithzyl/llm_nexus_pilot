@@ -130,6 +130,7 @@ test("opens personal settings, manages API keys and keeps legacy Memory closed",
 
   await dialog.getByRole("button", { name: /^记忆/ }).click();
   await expect(dialog).toContainText("个人记忆已开启");
+  await dialog.getByRole("button", { name: /新增记忆/ }).click();
   await expect(dialog.getByRole("button", { name: "保存记忆", exact: true })).toBeVisible();
   await expect(dialog.getByRole("textbox", { name: "记忆内容", exact: true })).toBeVisible();
   await expect(dialog.getByRole("button", { name: "确认记住" })).toHaveCount(0);

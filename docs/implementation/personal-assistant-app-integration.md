@@ -1,5 +1,21 @@
 # Personal Assistant 与 NexusPilot 本地接口及验收
 
+## 应用独立存储与 Nexus 能力组合（2026-12-23）
+
+下文应用记忆管理、自动共享与诊断 memory_write 仅针对 **Nexus 托管** 的记录。调用方独立管理
+记忆时自行选择授权资料、保存和撤销；caller_processed 可继续传完整正文及真实业务结果，
+不新增结果提交接口。关闭原生工具的旧请求不自动启用生成工具。Nexus 的能力授权以阶段7为准，
+不因同名服务或已关联账号隐式开放工作台工具；本轮不改调用方代码，不访问调用方数据库。
+
+若只需候选生成，服务端在该应用配置中显式批准 `memory.generate`，创建 Run 时可传
+`"capabilities":["memory.generate"]` 收窄范围。允许本次 Agent 调用已批准工具，结束后用
+相同应用和外部用户身份读取 `GET /api/v1/app/runs/{run_id}/memory-proposals`；
+没有成功生成时列表为空，未授权返回 403，非本映射的 Run 不可读取。每条建议的
+`proposal_id` 可关联运行内工具记录，`applied:false` 表示 Nexus 未据此写入长期记忆。
+调用方自己核对原始用户请求、执行本应用的授权与去重；不能把结果与回调重复保存。
+需保留旧托管工具时须单独批准 `memory.hosted`。缺省兼容和配置示例见
+[阶段 7](phase-7-tool-runtime-plan.md#配置与组合合同)。
+
 ## 本机新增兼容 API 配置（2026-11-06）
 
 按本机管理员提供的地址新增 `openai_compatible` 端点
@@ -447,7 +463,12 @@ typed_data/confirmed_type、undo、逐条共享及entry指令均已接入。其R
 复用原生历史服务，返回entry_id、current_version、items（version/status及解密正文）、next_offset，
 不返回MinIO对象地址；其他用户或其他入口返回404。省略history_entry_id保持原列表响应。
 App可据此接入历史页面，不需要伪造Run；现有undo仍只撤销当前版本，不支持任意旧版本覆盖。
-当前App尚未转发该参数。自动写入结果投影在本批Nexus提交中补齐，Assistant尚未接入：
+2026-11-09只读复核Assistant当前代码（`c6633315`）：`routers/memory.py`已转发
+`history_entry_id`，`memory-management.tsx`已有历史入口；`memory_writes`及
+`memory-write-receipts.tsx`已读取并展示自动写入回执和撤销入口。因此“尚未转发历史、尚未接入
+写入结果”不再是当前缺口。本次仅核对代码，不把它算作双端浏览器重新验收。
+同次检查仍见候选条目缺少确认按钮，409分支清空编辑草稿；这两项仍由Assistant线程处理，
+不得通过放宽Nexus版本检查替代。自动写入结果投影接口如下：
 GET `/api/v1/app/runs/{run_id}/diagnostics` 的tools分页中，有已提交记忆操作的
 save_memory/propose_memory/forget_memory条目新增可选memory_write：
 `{entry_id, applied_version, current_version, status, can_undo}`。

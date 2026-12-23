@@ -63,6 +63,7 @@ class PythonArguments(BaseModel):
 
 
 PYTHON_TOOL = RegisteredTool(
+    visibility="restricted", capability_id="python.execute",
     name="run_command", version="1.0.0", arguments=PythonArguments, output=FileToolResult,
     description="Run Python for code verification or deterministic data calculation, offline, "
     "30 seconds maximum. Files in /workspace continue within the same task from its last saved "

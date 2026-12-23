@@ -1,5 +1,38 @@
 # 阶段3：Agent Runtime 与完整工作流节点结果规划
 
+## 深度生态接入
+
+**2026-12-23：已接入正式 App Key、原有用户映射和按次选择的工具目录。** 深度指 App 需要按用户
+管理运行、接续和业务执行，不表示启用任何 Nexus 产品工具。App 可只用模型和 Agent 循环。
+标准客户端不必接入该流程；两个入口复用模型网关、用量统计和适用的同一工具循环。
+
+1. App 服务端先验证自己的登录会话或二级 Key，以 App 接入 Key、匹配的 `X-Application-Id` 和
+   已认证的 `X-External-User-Id` 调用 `POST /api/v1/app/runs`。Nexus 固定映射和本次允许范围，
+   不接受模型或浏览器指定内部用户。新旧凭据迁移见[阶段 5](phase-5-platform-identity-credentials.md#三类凭据的责任边界)。
+2. `POST /api/v1/app/runs/{run_id}/agent-workflows` 启动原 `general_agent`。标准执行模式可使用
+   已选工具；启用 `caller_processed` 时，应用提供业务说明、最终格式及已批准的回调连接。
+   `application_native_tools_enabled=false` 优先于工具选择，主 Agent 不获得原生工具，
+   不为完成任务偷偷重新启用；意外原生调用按原协议拒绝，不转成业务指令。
+3. 仅正文回调时，完整模型提议交由应用校验、执行并返回结果。Nexus 追加原提议和实际结果，
+   继续原 Run、Workflow 和主 Agent。回调次数、原生工具调用次数、模型调用次数分开统计。
+   处理应用记忆不表示 Nexus 执行过 `save_memory`；只有应用真实回执能证明它完成了写入。
+4. 保留现有三种审核策略、有限事件回放、结果读取和显式取消。Reviewer 内部提交不算授予 App 的工具，
+   不增加 `/continue` 或独立结果提交接口。未选择工具、选择通用生成及旧静态只读三条路径分别验收。
+
+**验收参照**：历史[纯回调记录](personal-assistant-app-integration.md#调用平台显式选择工具入口2026-11-06)
+有 12 次模型调用、12 次业务回调、0 次原生工具调用，最终因上限失败。它只说明两种执行方式可分离。
+本轮[进程内冒烟测试](../../apps/api/tests/test_capability_distribution.py)使用合成 App 和固定模型：
+移除旧入站凭据后映射保持不变；两次模型请求、两次模拟平台回执、零次原生工具调用，在同一个
+Workflow 完成，重复启动未重复执行。另验跨映射拒绝。没有访问实际 App、回调服务或模型。
+
+## P0：模型选择记忆能力（2026-12-23）
+
+复用 general_agent 和快速回复的工具循环，不加固定记忆节点。模型根据当前任务自主选择不调用、
+提取原话、整理会话或形成项目/个人建议；复用同轮模型的结构化参数，不递归启动 Agent。
+模型选择范围与来源，后端验证，生成不表示保存。原生用户另经记忆写工具；调用平台经自身协议
+取得内容、执行并回传事实，终答 Schema 和三种审核策略不变。审核节点内部提交不成为应用工具。
+新对话可按范围复用已确认的项目事实，不将一次性的工作记录或其他项目历史当作用户偏好。
+
 ## 主Agent正文由调用平台处理（2026-11-05，进行中）
 
 首批主Agent分支及三种审核兼容已通过固定模型测试；2026-11-05追加Reviewer修正后原Agent
@@ -783,7 +816,7 @@ Run
 - `AgentWorkflowExecution` 是一次 Run 使用某个版本化工作流定义的执行事实，不代替 Run。
 - `AgentWorkflowNodeExecution` 记录编排步骤的输入引用、完整类型化输出、分支和生命周期，不代替 Agent Turn、Attempt、Tool Call 或 Evaluation。
 - `AgentRun`、`AgentTurn` 的表和含义继续保留，但代码职责应从 Memory 实验目录迁移到 Agent Runtime；L0 Working State 仍由 Memory 模块引用，不复制表或创建第二套状态。
-- Handoff 继续是不可变的 L2 协作事实。阶段3可以显式把依赖 Task 的 Handoff 作为下一节点输入，但不启用 Memory Packet，也不自动注入 L1、L3、L4 Memory。
+- Handoff 继续是不可变的 L2 协作事实。阶段3可以显式把依赖 Task 的 Handoff 作为下一节点输入，不启用实验性 Memory Packet。绑定当前用户消息的原生会话按阶段2选择 L1 和有权限的 L3/L4；不把 Handoff 自动写入长期记忆。
 - 用户可见事件属于 MySQL 业务事实；OpenTelemetry span 属于阶段6遥测。两者通过 ID 关联，但任何一方都不替代另一方。
 
 ## 工作流定义

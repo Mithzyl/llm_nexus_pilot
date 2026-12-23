@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from nexuspilot_api.features.memory.schemas.product_memory import MemoryCommand
 from nexuspilot_api.features.memory.services.product_memory import (
@@ -98,6 +98,25 @@ async def management_service(db, storage, project_id=None, entry="native"):
         }
         await service.authorize()
     return service
+
+
+@management_router.get("/runs/{run_id}/memory-changes")
+async def get_native_memory_changes(
+    run_id: str,
+    db: DatabaseSessionDependency,
+    storage: ObjectStorageDependency,
+    response: Response,
+):
+    """Expose durable workspace receipts only to the signed-in owner, never through App routes."""
+    from nexuspilot_api.features.memory.services.memory_receipts import native_memory_changes
+
+    response.headers["Cache-Control"] = "no-store"
+    if not db.info.get("memory_tools_allowed"):
+        raise HTTPException(403, "Memory receipts require the workspace user")
+    try:
+        return await native_memory_changes(db, storage, run_id)
+    except MemoryFailure as error:
+        raise memory_http_error(error) from None
 
 
 @management_router.get("/me/memory-settings")

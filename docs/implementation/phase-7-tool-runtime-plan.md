@@ -1,5 +1,127 @@
 # 阶段7：Agent 工具发现、执行与自主扩展主计划
 
+## 工具发布范围与能力选择
+
+**2026-12-23，P0 已实现目录筛选及按次选择。** Nexus 维护可分发的 AI 能力；调用者选择
+这次需要的能力，模型依据任务和证据决定是否调用，Nexus 在执行前核验权限。能接入 Agent
+不代表必须加载工具，应用名称也不是一组默认能力。三个产品复用同一套目录、执行和审计机制。
+
+### 工具注册
+
+复用 `RegisteredTool`、`ToolCatalog` 及现有执行器。注册项增加 `capability_id`（能力标识）、
+`visibility`（发布范围）与 `interfaces`（适用入口）；沿用名称、版本、归属应用、
+参数/结果类型、风险级别、执行类型与限制。它们是后端代码中的登记信息，不是调用方可写的数据库字段。
+**发布范围与风险、资源权限分别检查。**
+
+| 发布范围 | 哪些调用者可选 | 典型用途及限制 |
+| --- | --- | --- |
+| `public_ai` 通用 AI | 通过认证且具备对应执行资格的个人、应用和工作台；平台发布一次，不逐应用改配置 | 首个能力 `memory.generate` → `generate_memory`，只处理授权输入。意图识别、信息提取等后续单独注册，不提前声明可用 |
+| `native_only` 工作台私有 | 仅经授权的 Nexus 产品入口及其用户/任务；以标准接口使用同一人的 Key 也不能继承 | 工作台个人/项目记忆读写、项目文件、私有工作笔记。未指定对外发布范围的新工作台工具不得对外发布 |
+| `application_private` 应用私有 | 仅匹配归属应用、连接与业务授权的深度调用 | 保留既有应用静态只读工具。应用正文协议中的业务动作由应用解释执行，不自动注册为 Nexus 工具，不在别的应用目录出现 |
+| `restricted` 另行批准 | 仅允许的入口和主体，另验连接、用户、任务、资源、费用等授权 | Python、MCP、联网等；保留当前可用入口，不因改分类对外开放。旧托管记忆另按应用、映射及专门授权检查 |
+
+`public_ai` 不是匿名接口，也不是默认给每个请求加载所有工具。工具定义、别名和版本由受控目录发布，
+不得由请求、提示词或模型自行登记；调用方业务定义不得覆盖平台工具。应用提供的同名业务动作、
+旧远程工具与 Nexus 原生工具按执行来源区分，遇到歧义拒绝执行，不猜测目的地址。
+
+### 请求如何选择能力
+
+1. **先确定入口和调用主体。** 工作台、标准 AI、深度 App 三种执行上下文分开解析。
+   标准 App 请求可以没有用户映射，但绝不能走“没有 App 上下文就是工作台”的分支。
+   授权由[阶段 5](phase-5-platform-identity-credentials.md#三类凭据的责任边界)解析，模型无权传入。
+2. **计算可选目录。** 先按有效版本、发布范围、调用入口、凭据资格、应用归属和资源授权过滤，
+   再做搜索、描述、加载和模型说明。目录工具本身也受同一限制，不泄露未授权名称、参数或数量。
+   对通用生成，凭据可用且策略允许即可选择；不再为每个 App 重复增改工具名称或回调地址。
+3. **表达本次选择。** [标准入口](phase-2-llm-core-capabilities.md#标准-ai-接口)由受控模型/能力别名
+   选择，普通聊天默认不带工具。深度入口复用 `capabilities`，使用稳定能力名，不增加一套必填
+   `tools` 字段。显式 `[]` 表示不使用可选工具；新接入默认最小集合，旧配置省略字段时维持原有
+   已批准集合，平台新发布能力不会自动加入旧请求。显式越权或未知能力拒绝，不静默换工具。
+4. **固定与复核。** 本次允许工具 = 可选目录 ∩ 本次选择 ∩ 角色/模式限制。主 Agent 关闭原生工具
+   时结果为空，仍可按约定进行正文回调。启动时固定名称、版本、来源和授权范围；执行、读取旧结果、
+   恢复时再与当前授权取交集。扩权不追授，撤权不得凭已加载定义、历史或猜名绕过。已成功的调用
+   不重复执行。只读查看事件不触发模型、工具调用或业务回调。
+
+| 深度调用示例 | 主 Agent 得到什么 | 结果归谁处理 |
+| --- | --- | --- |
+| `capabilities: []`，`caller_processed`，关闭原生工具 | 仅业务协议，无原生工具 | App 收到完整模型正文，自行校验并执行；同一个 Agent 根据回执继续 |
+| `capabilities: ["memory.generate"]`，允许原生工具 | 仅生成建议，不能访问工作台文件、项目或记忆库 | App 取建议并自行决定保存；无回调也可用 |
+| 旧 `app.read` 组合 `memory.generate` | 本应用已登记的只读操作、受限发现工具及生成建议 | 读取结果进入原对话；业务操作与生成建议分别记账 |
+
+### P0 已实现的连接点
+
+- `services/application_tools.py`：`AppCapability` 只约束名称格式，`application_grants` 按目录与策略
+  解析授权。通用能力由 `public_capabilities` 统一发布，`STATIC_APP_TOOLS` 只服务旧兼容流程；
+  不再通过是否配置操作、处理路径或能力列表判断 App 接入 Key 的合法性。
+- `features/identity/routers/application_runs.py`：请求选择与授权上限分离。保留旧工具版本快照、
+  已有 `memory.hosted` 及旧管理权限兼容；不要仅依赖配置中是否出现 `capabilities` 区分新旧主体。
+  新凭据默认无托管资格。显式只生成不能经管理接口绕回托管存储。
+- `features/memory/services/generation.py`：保留原文依据和敏感性检查，把建议生成资格与
+  `MemoryRunPermission.allowed` 对长期读写的控制拆开。纯生成只使用本次输入；原生用户仍可使用
+  授权会话的已选原话。个人 Key 或 App Key 能生成不表示能取得工作台原文、项目身份或保存权限。
+- `agent_file_tool_service.py`、`task_note_tools.py` 及运行恢复：统一使用服务端解析的受限目录；
+  当前无映射即走工作台的判断不能用于标准请求。验收用两个无专属工具的合成应用，覆盖同一通用能力
+  独立选用、空目录、跨应用和猜名拒绝、关停后恢复拒绝、无隐式长期写入及工作台权限保持。
+
+## P0：可组合工具与独立记忆生成（2026-12-23）
+
+**以下说明现行生成行为及旧配置兼容方式。新应用只使用公共能力时无需静态注册。**
+
+复用 RegisteredTool、ToolCatalog、search_tools/describe_tools 和现有循环。新工具默认只属于
+Nexus 工作台，只有显式发布的能力可以供 App 选择。App 从空目录装配，按平台发布范围、应用策略、
+请求缩小的范围和身份固定到 run_application_context.allowed_tool_versions，发现、提供给模型、
+执行和恢复均检查。旧 operations 只允许该 App 已登记的远程只读操作；关闭原生工具仍优先。
+工具定义不含凭据，业务定义仍由 caller_processed 的调用方提供。未配置能力的应用不能获得
+工作台通用工具。旧版托管记忆工具须明确选择，不能由生成授权推导。
+
+generate_memory 为内部执行、无长期写入副作用的注册工具；由模型选择 scope、整理正文、原文
+引用及用途，服务返回核验来源的结构化建议，不声称语义已验证，不接受 owner、存储地址或授权。
+可单独使用，或与原生查询、经授权的保存/候选、业务回调组合。既有 propose_memory 实际持久化
+候选，与本工具严格区分。应用不能通过生成工具查询 Nexus 用户、项目或任意历史材料。
+
+### 配置与组合合同
+
+**新应用**：按[阶段 5](phase-5-platform-identity-credentials.md#受控管理操作)取得正式 App Key，
+通用生成无需编辑部署配置。标准入口直接选 `nexus-memory`；深度入口创建 Run 时显式选择
+`capabilities: ["memory.generate"]`，允许原生工具后由模型按需调用。新应用无静态设置时缺省不选工具。
+应用策略 `public_ai_enabled=false` 会收回通用生成能力，普通文本模型按原有模型清单继续提供。
+
+**兼容应用**：以下仅为旧入站凭据示例，不是正式 Key 的登记方法。旧入站凭据、回调、只读操作、
+托管记忆及登录目的地址由服务端私有 `NEXUSPILOT_APP_TOOLS_JSON` 按应用名配置。切到正式 Key 后
+可以移除 `inbound_key`，单独保留回调和登录等设置。显式填写的旧能力清单仍是深度入口授权上限：
+
+```json
+{"research_desk":{"inbound_key":"<替换为该应用独有的至少32字符服务端凭据>","capabilities":["memory.generate"]}}
+```
+
+纯生成功能无业务回调，不需要 service_token/base_url；已配置远端路径时二者仍必需。
+正式 App 入口 POST /api/v1/app/runs 可附可选的 capabilities 数组；缺省沿用批准集合，空数组
+不公开可选工具，超申请拒绝。operations 登记即批准 app.read（仅这些只读操作及目录工具），
+memory.generate 只发布 generate_memory；memory.hosted 仅用于已有托管入口的记忆工具，
+不会授权 Nexus 项目或工作台工具。配置变更须让 API 和 Worker 共同加载。旧 Run 不追授；
+本次工作流 application_native_tools_enabled=false 时主 Agent 仍只走正文协议。
+
+兼容规则：只有此前的两个托管入口使用**旧入站凭据**且服务端**未填写** capabilities 时，保留其人机管理接口；
+并不因此向模型发布记忆工具。显式填写后，未批准 memory.hosted 则该应用的记忆列表、修改、
+设置和共享接口均拒绝；Run 级管理还需本次运行已固定相关授权。新应用没有托管入口。
+memory.hosted 只公开已列明的托管工具，不自动继承今后增加的工作台记忆工具。
+扩大配置不会给旧 Run 增权；缩小配置时不再提供相应定义，也不重用被撤权工具的旧成功结果。
+
+示例调用参数：`{"scope":"personal","purpose":"extract","source_quote":"我习惯先看结论","text":"优先给出结论"}`。
+scope 可为 run/session/personal，project 仅可由已绑定项目的工作台选用。purpose 可为
+extract/summarize/consolidate；额外原文用 supporting_quotes（至多4条）。当前模型提供内容，
+服务不额外请求模型。生成并不写长期记忆。应用按映射读取
+`GET /api/v1/app/runs/{run_id}/memory-proposals?offset=0&limit=20` 的 items/next_offset：
+每条含 proposal_id、scope、purpose、text、sources、text_origin、sensitive、applied=false。
+其中 caller_input 只证明引文见于调用方输入，不代表用户授权，尤其输入中有业务历史时，
+调用方必须自行核对当次真实用户消息。读取不执行操作；不要把它和已执行回调再各保存一次。
+本地原生对话可把 proposal_id、相同 scope 和 text 交给 save_memory 或 propose_memory；
+只允许同 Run/任务，写入与重复请求沿用已有操作记录。没有“模型一定调用”的保证。
+
+历史首批限定验收（非本次五批测试）：34 项后端定向用例通过，覆盖原生工具、合成新应用只生成、能力收窄、
+猜测工具名、跨用户/项目拒绝、撤权后历史复核、托管兼容、三种审核和正文回调。使用临时
+SQLite、内存对象、固定模型与本机模拟 HTTP；不代表真实业务 App、外部模型或正常开发库复验。
+隔离与组合用例集中在 `apps/api/tests/test_memory_capabilities.py`。
+
 ## 调用平台处理主Agent正文（2026-11-05）
 
 状态：进行中。首批实现已接入主Agent、App私有连接、持久处理记录、消息追加、三种审核、
@@ -149,13 +271,13 @@ Personal Assistant当前回调字段、工具名称映射与本地实测见
 App 服务 Key 不与个人 Key 互换；此批未开放动态授权、跨App账号关联或业务写入。
 
 状态：进行中。App身份、静态远程只读工具及本地HTTP验证已实现；随后PA真实服务与OpenCode Go最小联调通过，当前状态及取消回归以PA接入说明为准。Retail真实API、业务写入、Shell接入和本批部署未验收或未启用。
-本节是外部App工具的当前设计定义；阶段5维护身份实现，路线图只引用本节。不新增Phase编号，不重建Agent循环。
+本节记录静态只读和原生业务工具分支的历史设计；当前能力分发优先级见文首，阶段5维护身份实现。不新增Phase编号，不重建Agent循环。
 Retail、Personal Assistant（下称PA）各有前端、用户和业务数据库，提供真实业务API；NexusPilot负责执行、授权和记录。
 业务数据不迁入NexusPilot；外部用户无需注册平台登录账号。PA使用已统一的JSON信封回调，Retail仍需真实接口验收；除首批实现及PA后续记录明确列出的能力外，后文动态授权表/API字段仍是目标设计。
 
 ### App 自定义业务工具与单次 Agent 运行（2026-11-04）
 
-**状态：未开始；规划已确认，正式 App 接入和独立 Worker 验收尚未完成。** 本节定义 Nexus 侧工作，不另建工具注册系统或 Agent 循环。Assistant 侧实施由 `nexus_assistant` 仓库 `docs/产品规划-工作安排与计划接续.md` 的同日分工章节维护。
+**仅保留为未来直接接收 App 原生工具定义的候选方案，非 P0 前提。** 已有正文回调不要求业务工具注册，原生动态接入未开放。以下为当时设计，不代表需要改动现有应用或再建 Agent 循环。
 
 **已有与缺少的能力。** Responses 接受自定义 tools，但调用方负责这些工具的实际执行；原生 Agent 已有 MCP 动态目录和任务内动态 Python，不能据此推断 App 继承原生权限。当前 App Run 从 STATIC_APP_TOOLS 固定允许版本，RemoteToolAdapter 等待已配置的只读 HTTP 请求；尚不支持普通 App 提交业务工具定义后在原运行中执行写入。此前独立实验在进程内临时注册工具，不能作为现有公共协议或线上接入的证据。
 
@@ -174,7 +296,7 @@ Retail、Personal Assistant（下称PA）各有前端、用户和业务数据库
 
 ### 第一批实现与本地运行（2026-10-23）
 
-该节及其后的首批静态接入规则保留历史实现范围。后续目标以本文「App 自定义业务工具与单次 Agent 运行（2026-11-04）」为准；新增规划不表示已有动态 App 接口已经启用。
+该节及其后的首批静态接入规则保留历史实现范围。后续按文首工具发布范围与能力选择执行；新增规划不表示已有动态 App 接口已经启用。
 
 本批已有实际代码：
 
@@ -282,26 +404,28 @@ ToolDefinition本身不含服务配置。既有describe_tools输出需同步调�
 
 ### App身份与存储设计
 
-第一版继续单MySQL和现有MinIO，不分业务库到NexusPilot。下列名称为拟新增迁移对象，实施时核对仓库命名后确定：
+深度接入复用 Nexus 自己的 MySQL 和 MinIO。下文区分已有身份表和远程工具的可选扩展；
+应用 Key 的签发与计量只在[阶段 5](phase-5-platform-identity-credentials.md#三类凭据的责任边界)定义。
 
-- `applications`：应用ID、启停和服务调用方配置引用；应用之间不因共享部署Key互相信任。
+- `applications`（已存在）：应用 ID 和启停状态；应用之间不因共享部署 Key 互相信任。
 - `application_user_mappings`：唯一(application_id, external_user_id) → pilot_principal_id。
   pilot_principal_id映射现有users.user_id，自动建立无密码/无登录身份的内部owner，复用现有资源权限；
   不按邮箱自动合并，不强迫用户创建NexusPilot账号。不同App默认不同owner；原生账号跨App关联需独立显式授权，第一版不开放。
-- `application_tool_grants`：调用App、Agent配置、工具版本、capabilities、作用范围、有效期及撤销状态。
+- `application_tool_grants`（受限能力的候选存储设计，不是通用工具逐 App 登记表）：调用App、Agent配置、工具版本、capabilities、作用范围、有效期及撤销状态。
   用户授权可进一步收窄，不能扩大服务调用方范围。agent_id来自受信配置，不把模型角色字符串当Agent身份。
-- `tool_services`及`tool_versions`：可信地址/credential_ref/启停、规范工具身份及受信定义版本。
+- `tool_services`及`tool_versions`（候选设计）：可信地址/credential_ref/启停、规范工具身份及受信定义版本。
   静态Schema/operation由代码维护，SQL仅登记版本引用和启停，避免两份Schema互相覆盖。
-- `run_application_context`：每Run唯一，保存调用App、映射ID、外部用户、Agent配置和获准版本/权限快照；
-  查询工具时仍复查当前有效授权。旧Run无此记录继续原生身份路径，不能解释成任意App权限。
+- `run_application_context`（已存在）：深度接入按 Run 保存映射 ID、Agent 标识及获准的工具版本，
+  通过映射解析应用及外部用户。无此记录不能直接授予工作台权限；标准入口使用独立的调用归属，
+  历史运行只复用可确认的原入口及授权。身份不明时拒绝新增执行，不猜测补权。
 - `llm_tool_calls`增加可空tool_id/owner_application_id/caller_application_id等必要结构化关联；
   旧行仍可读，不回填猜测身份。一次逻辑调用仍只有一条记录，Provider ToolCall ID不是跨重试业务幂等键。
   如启用HTTP重试，新增从属`tool_execution_attempts`记录每次实际请求、HTTP状态/耗时/结果确定性；不要创建虚构Model Attempt。
 - 业务参数、结果及后续确认详情使用现有MinIO正文方式；SQL仅存状态、归属、版本和引用。
   对象读取先验证应用与owner。已保存结果恢复不重新访问业务API，不把业务结果偷偷转换成文件[S1]来源。
 
-服务凭据第一版本地由服务端环境/私有配置提供，数据库只保存credential_ref。
-发出请求需使用原值，因此不能只存不可逆哈希；未来凭据托管另行设计，当前不恢复暂停的用户Provider Key工作项。
+此处的出站回调凭据由私有服务端配置提供，用于 Nexus 向业务端发送请求；
+它与 Nexus 校验的入站 App 接入 Key、App 二级 Key、模型供应商凭据用途不同，不能相互替代。
 日志只保存服务标识、状态、耗时与请求关联ID，不保存认证头。App传来的external_user_id是经认证业务后端的声明，不是模型参数或浏览器任意字段。
 服务间认证需为每App独立可撤销凭据，限定受众/作用域；生产启用前与业务方确定轮换和委托授权方案，不沿用通用部署Key。
 

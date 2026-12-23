@@ -72,6 +72,7 @@ async def catalog_entries(db, owner, configs):
                     raise ToolOperationError("mcp_definition_changed")
                 entries.append(
                     RegisteredTool(
+                        visibility="restricted", capability_id="mcp.call",
                         name=row.tool_alias,
                         version=config.version,
                         description=f"{connection} / {name}: {tool.description}"[:2048],

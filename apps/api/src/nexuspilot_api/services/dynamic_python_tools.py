@@ -77,6 +77,7 @@ class CallArguments(EmptyArguments):
 
 DYNAMIC_ENTRIES = tuple(
     RegisteredTool(
+        visibility="restricted", capability_id="python.dynamic",
         name=name,
         version="1.0.0",
         description=description,

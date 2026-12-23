@@ -1,6 +1,5 @@
 """Service-authenticated App Runs using existing workflow routes and execution services."""
 
-import secrets
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -27,13 +26,19 @@ from nexuspilot_api.features.identity.services.application_identity import resol
 from nexuspilot_api.features.memory.routers.product_memory import app_management_router
 from nexuspilot_api.features.memory.routers.product_memory import router as memory_router
 from nexuspilot_api.features.memory.routers.sharing import router as memory_sharing_router
-from nexuspilot_api.models import LlmAgentWorkflowExecution
+from nexuspilot_api.models import LlmAgentWorkflowExecution, LlmModelAttempt, LlmModelToolCall
 from nexuspilot_api.routers.common import DatabaseSessionDependency
 from nexuspilot_api.routers.user_interactions import router as interaction_router
 from nexuspilot_api.schemas.runs import RunCreate, RunRead
 from nexuspilot_api.services.application_tools import (
-    STATIC_APP_TOOLS,
+    HOSTED_MEMORY_ENTRIES,
+    HOSTED_MEMORY_NAMES,
+    AppCapability,
+    application_grants,
     application_tool_configurations,
+    authorized_application_context,
+    connection_for,
+    pinned_application_tools,
 )
 from nexuspilot_api.services.run_service import cancel_run, create_run
 
@@ -43,12 +48,15 @@ async def authenticate_application(request: Request, db: DatabaseSessionDependen
     if request.cookies.get("nexuspilot_session"):
         raise HTTPException(400, "Browser and application identities cannot be combined")
     app_id = request.headers.get("x-application-id", "")
-    config = application_tool_configurations().get(app_id)
-    token = request.headers.get("authorization", "")
-    if config is None or not secrets.compare_digest(
-        token.encode(), ("Bearer " + config.inbound_key.get_secret_value()).encode()
-    ):
-        raise HTTPException(401, "Invalid application credential")
+    from nexuspilot_api.features.identity.services.application_keys import authenticate_service
+
+    await authenticate_service(
+        db,
+        request,
+        interface="ecosystem",
+        app_id=app_id,
+        scope="read" if request.method in {"HEAD", "GET"} else "execute",
+    )
     subject = request.headers.get("x-external-user-id", "")
     if not 1 <= len(subject) <= 128:
         raise HTTPException(422, "Application subject is required")
@@ -93,6 +101,11 @@ async def authenticate_application(request: Request, db: DatabaseSessionDependen
         context = await db.get(RunApplicationContext, request.path_params["run_id"])
         if context is None or context.mapping_id != mapping.mapping_id:
             raise HTTPException(404, "Application Run not found")
+        from nexuspilot_api.features.identity.services.application_usage import (
+            check_workflow_models,
+        )
+
+        await check_workflow_models(db, context.run_id, body)
     return mapping
 
 
@@ -105,11 +118,12 @@ router = APIRouter(
 
 
 class ApplicationRunCreate(BaseModel):
-    """Accept an objective only; backend authentication supplies ownership and tools."""
+    """Allow an optional narrower subset of the server's approved tool families."""
 
     model_config = ConfigDict(extra="forbid")
     user_request: str = Field(min_length=1, max_length=100_000)
     scene_id: str | None = Field(default=None, min_length=1, max_length=64)
+    capabilities: list[AppCapability] | None = Field(default=None, max_length=32)
 
 
 @router.get("/runs/{run_id}/diagnostics")
@@ -143,7 +157,16 @@ async def post_application_run(
     payload: ApplicationRunCreate, identity: ApplicationIdentity, db: DatabaseSessionDependency
 ):
     """Create a Run and immutable tool grant together, using the existing body storage service."""
-    config = application_tool_configurations()[identity.application_id]
+    config = await connection_for(db, identity.application_id)
+    from nexuspilot_api.core.errors import ResourceNotFoundError
+
+    try:
+        allowed = application_grants(identity.application_id, config, payload.capabilities)
+    except ResourceNotFoundError:
+        raise HTTPException(403, "Application capability not approved") from None
+    db.info["memory_tools_allowed"] = any(
+        "memory_use" in tool.required_capabilities for tool in allowed
+    )
     run = await create_run(
         db,
         RunCreate(
@@ -153,20 +176,67 @@ async def post_application_run(
         ),
         commit=False,
     )
+    from nexuspilot_api.features.identity.services.application_usage import bind_access
+
+    await bind_access(
+        db,
+        run,
+        interface="ecosystem",
+        application_id=identity.application_id,
+        versions={entry.name: entry.version for entry in allowed},
+    )
     db.add(
         RunApplicationContext(
             run_id=run.run_id,
             mapping_id=identity.mapping_id,
             agent_id="general_agent",
-            allowed_tool_versions={
-                t.name: t.version
-                for t in STATIC_APP_TOOLS[identity.application_id]
-                if t.name in config.operations
-            },
+            allowed_tool_versions={t.name: t.version for t in allowed},
         )
     )
     await db.commit()
     return RunRead.model_validate(run)
+
+
+@router.get("/runs/{run_id}/memory-proposals")
+async def get_memory_proposals(
+    run_id: str,
+    identity: ApplicationIdentity,
+    db: DatabaseSessionDependency,
+    response: Response,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=50),
+):
+    """Return completed, non-applied suggestions only to their still-authorized caller."""
+    from nexuspilot_api.features.memory.services.generation import (
+        APP_GENERATE_MEMORY,
+        MemoryProposal,
+    )
+
+    response.headers["Cache-Control"] = "no-store"
+    resolved = await authorized_application_context(db, run_id)
+    if not resolved or resolved[1].mapping_id != identity.mapping_id:
+        raise HTTPException(404, "Application Run not found")
+    if APP_GENERATE_MEMORY not in pinned_application_tools(*resolved):
+        raise HTTPException(403, "Application capability not approved")
+    rows = list(
+        await db.scalars(
+            select(LlmModelToolCall)
+            .join(LlmModelAttempt, LlmModelAttempt.attempt_id == LlmModelToolCall.attempt_id)
+            .where(
+                LlmModelAttempt.run_id == run_id,
+                LlmModelToolCall.tool_name == APP_GENERATE_MEMORY.name,
+                LlmModelToolCall.tool_version == APP_GENERATE_MEMORY.version,
+                LlmModelToolCall.status == "completed",
+            )
+            .order_by(LlmModelToolCall.started_at, LlmModelToolCall.tool_call_id)
+            .offset(offset)
+            .limit(limit + 1)
+        )
+    )
+    return {
+        "items": [MemoryProposal.model_validate(row.output_json["result"]) for row in rows[:limit]],
+        "next_offset": offset + limit if len(rows) > limit else None,
+    }
 
 
 @router.post("/runs/{run_id}/cancel", response_model=RunRead)
@@ -193,12 +263,36 @@ async def cancel_application_run(
     return RunRead.model_validate(run)
 
 
+async def require_hosted_management(
+    request: Request,
+    identity: ApplicationIdentity,
+    db: DatabaseSessionDependency,
+):
+    """Keep pre-capability management compatible but never grant it through generation alone."""
+    config = application_tool_configurations().get(identity.application_id)
+    if identity.application_id not in HOSTED_MEMORY_ENTRIES:
+        raise HTTPException(403, "No hosted memory entry")
+    if not config:
+        raise HTTPException(403, "Hosted memory not approved")
+    if "capabilities" not in config.model_fields_set and not db.info.get("platform_key_id"):
+        return  # Existing authenticated management clients, not a model tool grant.
+    if "memory.hosted" not in config.capabilities:
+        raise HTTPException(403, "Hosted memory not approved")
+    run_id = request.path_params.get("run_id")
+    if run_id:
+        resolved = await authorized_application_context(db, run_id)
+        if not resolved or resolved[1].mapping_id != identity.mapping_id:
+            raise HTTPException(404, "Application Run not found")
+        if not any(t.name in HOSTED_MEMORY_NAMES for t in pinned_application_tools(*resolved)):
+            raise HTTPException(403, "Run does not allow hosted memory")
+
+
 # Reuse JSON, SSE, replay and result handlers instead of creating an App-specific loop.
 router.include_router(workflows)
 
-router.include_router(memory_router)
-router.include_router(app_management_router)
+router.include_router(memory_router, dependencies=[Depends(require_hosted_management)])
+router.include_router(app_management_router, dependencies=[Depends(require_hosted_management)])
 router.include_router(user_instructions_router)
-router.include_router(memory_sharing_router)
+router.include_router(memory_sharing_router, dependencies=[Depends(require_hosted_management)])
 
 router.include_router(interaction_router)

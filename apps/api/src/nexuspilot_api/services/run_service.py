@@ -86,7 +86,11 @@ async def create_run(
             if (project is None or project.owner_user_id != payload.user_id
                     or project.status.value != "active"):
                 raise ResourceNotFoundError("Project")
-    run = LlmRun(**payload.model_dump(exclude={"scene_id"}), project_id=project_id, status=RunStatus.PENDING)
+    run = LlmRun(
+        **payload.model_dump(exclude={"scene_id"}),
+        project_id=project_id,
+        status=RunStatus.PENDING,
+    )
     db_session.add(run)
     from nexuspilot_api.features.memory.models.product_memory import MemoryRunPermission
 
@@ -94,10 +98,18 @@ async def create_run(
     from nexuspilot_api.features.identity.services.user_instructions import pin_run_instructions
     await pin_run_instructions(db_session, run, db_session.info.get("memory_api_entry", "native"))
     from nexuspilot_api.services.prompt_scene_service import pin_scene
-    await pin_scene(db_session, run, db_session.info.get("memory_api_entry", "native"), payload.scene_id)
+    await pin_scene(
+        db_session, run, db_session.info.get("memory_api_entry", "native"), payload.scene_id
+    )
     db_session.add(MemoryRunPermission(
         run_id=run.run_id, allowed=bool(db_session.info.get("memory_tools_allowed", False)),
     ))
+    if db_session.info.get("platform_key_id") and not db_session.info.get(
+        "authorized_application_mapping_id"
+    ):
+        from nexuspilot_api.features.identity.services.application_usage import bind_access
+
+        await bind_access(db_session, run, interface="personal")
     if commit:
         await db_session.commit()
         await db_session.refresh(run)

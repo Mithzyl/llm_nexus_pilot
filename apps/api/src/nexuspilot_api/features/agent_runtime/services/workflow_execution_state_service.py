@@ -186,9 +186,9 @@ class WorkflowExecutionStateService:
                 require_body_connection,
             )
 
-            if self.db_session.info.get("memory_api_entry") not in {"personal_assistant", "retail"}:
-                raise InvalidRequestError("Caller processing requires authenticated App creation")
             _, mapping, config = await require_body_connection(self.db_session, run_id)
+            if self.db_session.info.get("authorized_application_mapping_id") != mapping.mapping_id:
+                raise InvalidRequestError("Caller processing requires authenticated App creation")
             self.db_session.add(
                 ApplicationResponseBinding(
                     run_id=run_id,

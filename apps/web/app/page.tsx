@@ -103,6 +103,8 @@ import {
 import { ContextEvidencePanel } from "../components/context/ContextEvidencePanel";
 import { AuthenticationGate } from "../components/auth/AuthenticationGate";
 import { PersonalSettingsDialog } from "../components/settings/PersonalSettingsDialog";
+import { WorkspaceLinks } from "../components/workspace/WorkspaceShell";
+import { MemoryReceipts } from "../components/settings/MemoryReceipts";
 import Link from "next/link";
 import {
   composerConversationClearance,
@@ -148,7 +150,7 @@ import {
 import { repeatableUserPrompt } from "../lib/message-actions";
 import { RunArtifacts } from "../components/RunArtifacts";
 import { UserInteractions } from "../components/UserInteractions";
-import { reconcilePendingSubmissions, finishPendingSubmission, readPendingSubmissions, savePendingSubmission, quickResponseRequest,
+import { completedSubmissionSessionId, reconcilePendingSubmissions, finishPendingSubmission, readPendingSubmissions, savePendingSubmission, quickResponseRequest,
   type PendingSubmission } from "../lib/pending-submissions";
 import { formatCost, formatDurationMs, formatTokenCount } from "../lib/format";
 import {
@@ -645,9 +647,18 @@ export default function Home() {
 
   useEffect(() => {
     const scrollContainer = conversationScroll.current;
-    if (!scrollContainer || !shouldAutoFollowConversation.current) return;
-    scrollContainer.scrollTop = scrollContainer.scrollHeight;
-  }, [messages]);
+    if (!scrollContainer) return;
+    /** Leave room above the composer when receipts arrive after the last message was laid out. */
+    const followLastReply = () => {
+      if (shouldAutoFollowConversation.current) scrollContainer.scrollTop = scrollContainer.scrollHeight;
+    };
+    followLastReply();
+    const lastMessage = scrollContainer.lastElementChild;
+    if (!lastMessage || messages.length === 0) return;
+    const observer = new ResizeObserver(followLastReply);
+    observer.observe(lastMessage);
+    return () => observer.disconnect();
+  }, [messages, composerClearancePx]);
 
   useEffect(() => {
     const modelAttemptIds = Array.from(
@@ -1634,7 +1645,7 @@ export default function Home() {
     if (authenticationState !== "authenticated") return;
     let disposed = false;
     const restoreFrame = window.requestAnimationFrame(() => { void restorePendingRoute(); });
-    /** Reconcile saved identities before choosing a route; navigation invalidates late reads. */
+    /** Reconcile saved identities; restore finished home submissions without starting them again. */
     async function restorePendingRoute() {
       if (restoredRouteKey.current === currentRouteKey) return;
       try {
@@ -1642,10 +1653,18 @@ export default function Home() {
           window.localStorage, workspacePrincipal.user_id,
         ).filter((item) => workspaceRoute.kind === "home" ||
           (workspaceRoute.kind === "conversation" && item.sessionId === workspaceRoute.sessionId)) : [];
-        const pending = (await reconcileSavedSubmissions(candidates))[0];
+        const remaining = await reconcileSavedSubmissions(candidates);
+        const pending = remaining[0];
         if (disposed) return;
         restoredRouteKey.current = currentRouteKey;
         if (pending) { void recoverPendingSubmission(pending); return; }
+        const completedSessionId = completedSubmissionSessionId(candidates, remaining);
+        if (workspaceRoute.kind === "home" && completedSessionId) {
+          restoredRouteKey.current = workspaceRouteKey({kind: "conversation", sessionId: completedSessionId});
+          window.history.replaceState(null, "", conversationPath(completedSessionId));
+          void restoreSession(completedSessionId);
+          return;
+        }
       } catch (error) {
         if (disposed) return;
         setErrorMessage(error instanceof Error ? error.message : "待恢复请求不可用");
@@ -2626,7 +2645,7 @@ export default function Home() {
           <kbd>⌘ K</kbd>
         </button>
 
-        <Link className="session-link" href="/projects">项目与文件</Link>
+        <WorkspaceLinks />
 
         <div className="session-group">
           <div className="session-group-heading">
@@ -2799,7 +2818,7 @@ export default function Home() {
                 <div className="empty-state-mark" aria-hidden="true">N</div>
                 <p className="eyebrow">可审计的模型工作台</p>
                 <h2>从一个明确的问题开始</h2>
-                <p>每次请求都会关联会话、运行与模型调用证据。当前上下文只来自你明确提交的内容。</p>
+                <p>每次请求都会保留运行记录。开启记忆后，回答可参考相关的个人和项目记忆。</p>
                 <div className="suggestion-row" aria-label="快速开始建议">
                   {["比较当前模型路由策略", "解释一次请求的失败边界", "规划长文本任务的模型选择"].map((suggestion) => (
                     <button key={suggestion} onClick={() => updateDraft(suggestion)}>{suggestion}</button>
@@ -2871,6 +2890,10 @@ export default function Home() {
                         />
                       ) : (
                         <p className="typing-line"><span /> <span /> <span /></p>
+                      )}
+                      {message.run_id && !message.pending && !message.saving && (
+                        <MemoryReceipts key={`memory:${message.run_id}`} runId={message.run_id}
+                          projectId={activeSession?.project_id ?? undefined} />
                       )}
                       {message.run_id && !message.pending && !message.saving && (
                         <RunArtifacts key={message.run_id} runId={message.run_id} />
