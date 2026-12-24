@@ -3,15 +3,23 @@ import test from "node:test";
 
 import { isAllowedProxyRoute } from "../lib/proxy-policy";
 
-/** Browser sessions may read approved App metadata but never proxy operator credentials. */
-test("only delegated application key metadata can pass through the browser", () => {
+/** Only the six approved management operations and the masked inventory reach the browser. */
+test("delegated application key management is separate from operator access", () => {
   assert.equal(isAllowedProxyRoute("GET", ["me", "application-keys"]), true);
   for (const method of ["POST", "DELETE", "PUT", "PATCH"]) {
     assert.equal(isAllowedProxyRoute(method, ["me", "application-keys"]), false);
   }
-  for (const action of ["keys", "usage", "access"]) {
-    assert.equal(isAllowedProxyRoute("GET", ["internal", "applications", "demo", action]), false);
+  const app = ["me", "applications", "demo"];
+  const id = "00000000-0000-4000-b000-000000000001";
+  for (const [method, ...tail] of [["GET","members"], ["PUT","members"], ["POST","members","revoke"],
+    ["POST","keys"], ["POST","keys",id,"rotate"], ["DELETE","keys",id]]) {
+    assert.equal(isAllowedProxyRoute(method, [...app,...tail]), true);
+    assert.equal(isAllowedProxyRoute(method, ["internal","applications","demo",...tail]), false);
   }
+  assert.equal(isAllowedProxyRoute("PUT", [...app,"access"]), false);
+  assert.equal(isAllowedProxyRoute("GET", [...app,"keys",id]), false);
+  assert.equal(isAllowedProxyRoute("DELETE", [...app,"keys",".."]), false);
+  assert.equal(isAllowedProxyRoute("PUT", ["me","applications","..","members"]), false);
 });
 
 /** The browser may read its own change receipts, never collect external proposals or post results. */

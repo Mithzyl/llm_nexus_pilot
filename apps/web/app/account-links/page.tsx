@@ -8,6 +8,7 @@ import { Icon } from "../../components/workspace/Icon";
 import { WorkspaceShell } from "../../components/workspace/WorkspaceShell";
 import { useApplicationKeys } from "../../components/settings/useApplicationKeys";
 import { applicationName } from "../../lib/key-display";
+import { applicationRoleLabel } from "../../lib/application-management";
 import ui from "../../components/workspace/workspace.module.css";
 import styles from "./applications.module.css";
 import type { WorkspacePrincipal } from "../../lib/types";
@@ -144,21 +145,22 @@ export default function AccountLinksPage() {
         </section>
         <section className={styles.group} aria-label="应用接入权限">
           <header>
-            <h2>有权查看的应用</h2>
-            <p>平台管理员按应用授权。账号关联不代表你能查看该应用的 Key。</p>
+            <h2>已授权的应用</h2>
+            <p>按应用分配角色。关联账号不会获得密钥或成员管理权限。</p>
           </header>
           <div className={styles.rows}>
             {inventory.loading ? <p role="status">正在核对授权…</p> : inventory.failed ?
-              <p role="alert" className={styles.error}>授权信息暂时不可用。<button
+                  <p role="alert" className={styles.error}>授权信息暂时不可用。<button
                 className={ui.textButton} onClick={inventory.refresh}>重试</button></p> :
-              inventory.items.length === 0 ? <p className={styles.empty}>暂无应用查看权限。</p> :
+              inventory.items.length === 0 ? <p className={styles.empty}>暂无授权。请向应用负责人提供个人设置中的 Nexus 用户标识。</p> :
                 inventory.items.map(app => <article key={app.application_id} className={styles.row}>
                   <Icon name="apps" size={20}/>
                   <div><h3>{applicationName(app.application_id)}</h3>
-                    <p>只读 · {app.keys.length} 条密钥记录</p></div>
+                    <p>{applicationRoleLabel(app.role)} · {app.keys.length} 条密钥记录</p></div>
                   <span data-enabled={app.is_enabled}>{app.is_enabled ? "已启用" : "已停用"}</span>
                   <Link className={ui.secondary} href={`/settings/keys?view=apps&app=${encodeURIComponent(app.application_id)}`}>
-                    查看密钥<Icon name="open" size={14}/></Link>
+                    {app.role === "owner" ? "管理应用" : app.role === "developer" ? "管理开发密钥" : "查看密钥"}
+                    <Icon name="open" size={14}/></Link>
                 </article>)}
           </div>
         </section>

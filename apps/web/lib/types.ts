@@ -31,15 +31,34 @@ export type PersonalApiKeyCreated = PersonalApiKey & {
   key: string;
 };
 
+export type ApplicationRole = "owner" | "developer" | "viewer";
+export type ApplicationMember = {
+  user_id: string;
+  display_name: string;
+  is_active: boolean;
+  role: ApplicationRole;
+  version: number;
+};
+
 /** A browser display record never contains a raw App Key or its verification material. */
 export type ApplicationKey = Omit<PersonalApiKey, "api_key_id"> & {
   key_id: string;
   application_id: string;
   interfaces: Array<"standard" | "ecosystem">;
+  environment: "production" | "development";
+  rotated_from_key_id: string | null;
+  can_rotate: boolean;
+  can_revoke: boolean;
 };
+
+export type ApplicationKeyCreated = ApplicationKey & { key: string };
+export type ApplicationKeyRequest = Pick<ApplicationKey, "name" | "scopes" | "interfaces"
+  | "environment" | "expires_at"> & { request_id: string };
 
 export type ApplicationKeyInventory = {
   application_id: string;
+  role: ApplicationRole;
+  issuable_interfaces: ApplicationKey["interfaces"];
   is_enabled: boolean;
   token_limit: number | null;
   requests_per_minute: number | null;

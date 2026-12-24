@@ -97,7 +97,9 @@ app.include_router(standard_ai_router)
 async def validation_error_handler(request: Request, error: RequestValidationError):
     """Redact authentication validation inputs while preserving other API error contracts."""
 
-    if request.url.path.startswith(("/api/v1/auth/", "/api/v1/internal/applications/")):
+    if request.url.path.startswith(
+        ("/api/v1/auth/", "/api/v1/internal/applications/", "/api/v1/me/applications/")
+    ):
         return JSONResponse(
             status_code=422,
             content={"detail": "认证请求格式无效，请检查填写内容。"},

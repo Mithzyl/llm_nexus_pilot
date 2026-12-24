@@ -5,7 +5,11 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { getCurrentWorkspacePrincipal, NexusApiError } from "../../lib/api";
 import { applicationName } from "../../lib/key-display";
-import type { WorkspacePrincipal } from "../../lib/types";
+import { applicationRoleLabel, overlappingKey } from "../../lib/application-management";
+import type { ApplicationKeyInventory, WorkspacePrincipal } from "../../lib/types";
+import { AppKeyDialog, type KeyAction } from "./AppKeyDialog";
+import { ApplicationMembers } from "./ApplicationMembers";
+import management from "./application-management.module.css";
 import { AuthenticationGate } from "../auth/AuthenticationGate";
 import { WorkspaceShell } from "../workspace/WorkspaceShell";
 import { Icon } from "../workspace/Icon";
@@ -15,7 +19,7 @@ import { useApplicationKeys } from "./useApplicationKeys";
 import ui from "../workspace/workspace.module.css";
 import styles from "./keys.module.css";
 
-/** Display application policy and usage without issuer controls or credentials in the browser. */
+/** Select only from the user's current application grants. Platform policy stays read-only. */
 function ApplicationKeys({ userId, requestedApp }: { userId: string; requestedApp: string }) {
   const { items, loading, failed, refresh } = useApplicationKeys(userId);
   const router = useRouter();
@@ -30,8 +34,8 @@ function ApplicationKeys({ userId, requestedApp }: { userId: string; requestedAp
       <p>该应用不存在，或你没有查看权限。</p>
       <Link className={ui.secondary} href="/settings/keys?view=apps">返回授权列表</Link>
     </> : <>
-    <h2>还没有授权你查看的应用</h2>
-    <p>应用负责人可请平台管理员为当前账号开通只读权限。关联应用账号不会获得密钥权限。</p>
+    <h2>暂无应用授权</h2>
+    <p>请联系应用负责人添加你的 Nexus 用户标识。账号关联不授予密钥权限。</p>
     <Link href="/account-links" className={ui.secondary}>查看应用关联<Icon name="open" size={15} /></Link>
     </>}
   </div>;
@@ -39,7 +43,9 @@ function ApplicationKeys({ userId, requestedApp }: { userId: string; requestedAp
   const tokens = usage.input_tokens + usage.output_tokens;
   return <section className={styles.keyArea} aria-label="应用密钥">
     <div className={styles.sectionHead}>
-      <div><h2>App 接入 Key</h2><p>仅可查看。签发、轮换和撤销由平台管理员负责。</p></div>
+      <div><h2>App 接入 Key</h2><p>当前角色：{applicationRoleLabel(current.role)} · {
+        current.role === "owner" ? "管理成员和密钥" : current.role === "developer" ?
+        "管理本人签发的开发密钥" : "仅可查看"}</p></div>
       <div className={styles.actions}>
         <select aria-label="选择应用" value={current.application_id} onChange={event =>
           router.replace(`/settings/keys?view=apps&app=${encodeURIComponent(event.target.value)}`, {scroll: false})}>
@@ -68,11 +74,58 @@ function ApplicationKeys({ userId, requestedApp }: { userId: string; requestedAp
       </p>}
       <p>授权模型：{current.models.join("、")}</p>
     </div>
-    <KeyRecords key={current.application_id} inactive={!current.is_enabled} items={current.keys} />
+    <ApplicationConsole key={current.application_id} app={current} userId={userId} refresh={refresh}/>
   </section>;
 }
 
-/** A browser session is mandatory for both key inventories, including the read-only App view. */
+/** Keep editing, one-time delivery and the member list scoped to one application. */
+function ApplicationConsole({app, userId, refresh}: {
+  app: ApplicationKeyInventory; userId: string; refresh: () => void;
+}) {
+  const [members, setMembers] = useState(false);
+  const [action, setAction] = useState<KeyAction | null>(null);
+  const owner = app.role === "owner";
+  const issue = app.is_enabled && (owner || app.role === "developer") && app.issuable_interfaces?.length > 0;
+  return <>
+    <div className={management.toolbar}>
+      {owner ? <div className={management.switcher} aria-label="应用管理">
+        <button aria-pressed={!members} onClick={() => setMembers(false)}>接入密钥</button>
+        <button aria-pressed={members} onClick={() => setMembers(true)}>成员管理</button>
+      </div> : <h3>接入密钥</h3>}
+      {!members && issue && <button className={ui.primary}
+        onClick={() => setAction({kind:"issue",requestId:crypto.randomUUID()})}>
+        <Icon name="add" size={16}/>签发密钥
+      </button>}
+    </div>
+    {members && owner ? <ApplicationMembers app={app.application_id} userId={userId}
+      enabled={app.is_enabled} refresh={refresh}/> : <>
+      {app.is_enabled && (owner || app.role === "developer") && !issue &&
+        <p>平台未开放当前角色可签发的入口。</p>}
+      <KeyRecords inactive={!app.is_enabled} items={app.keys} annotation={item => {
+        const overlap = overlappingKey(item, app.keys);
+        return <small className={management.annotation}>
+          {item.environment === "development" ? "开发" : "正式"}
+          {overlap === "old" ? " · 旧密钥，切换后撤销" : overlap === "new" ? " · 新密钥，待切换" : ""}
+        </small>;
+      }} action={item => (item.can_rotate || item.can_revoke) &&
+        <div className={management.controls}>
+          {item.can_rotate && <button className={ui.secondary} onClick={() => setAction({
+            kind:"rotate",target:item,requestId:crypto.randomUUID(),
+          })}>轮换密钥</button>}
+          {item.can_revoke && <button className={management.remove} onClick={() =>
+            setAction({kind:"revoke",target:item})}>
+            {overlappingKey(item, app.keys) === "old" ? "撤销旧密钥" : "撤销密钥"}
+          </button>}
+        </div>} />
+    </>}
+    {action && <AppKeyDialog app={app} action={action} onClose={reload => {
+      setAction(null);
+      if (reload) refresh();
+    }}/>}
+  </>;
+}
+
+/** Require a personal browser session for both delegated App management and personal keys. */
 export function KeyWorkspace({ applications, requestedApp }: { applications: boolean; requestedApp: string }) {
   const [principal, setPrincipal] = useState<WorkspacePrincipal | null>(null);
   const [checking, setChecking] = useState(true);

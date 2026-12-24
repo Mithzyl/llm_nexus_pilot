@@ -210,9 +210,11 @@ App 服务端可按[内部签发与限额](docs/implementation/phase-5-platform-
 取消或业务回调时才使用[深度 App 入口](docs/implementation/phase-3-agent-workflow-plan.md#深度生态接入)。
 新接入须先完成数据库迁移；当前仅离线测试，未切换既有应用。
 
-工作台 `/settings/keys` 提供个人密钥管理和应用密钥只读查看。个人账号默认无应用权限。
-管理员如需授权负责人查看本应用的掩码和用量，按[应用查看权限说明](docs/implementation/phase-5-platform-identity-credentials.md#授予个人账号只读查看权限)
-设置 API 私有变量 `NEXUSPILOT_APPLICATION_KEY_VIEWERS`。应用账号关联、项目成员身份和个人 Key 均不能替代该授权。
+在迁移至 `20261223_0054` 并启用登录后，平台管理员按[首次授权说明](docs/implementation/phase-5-platform-identity-credentials.md#首位负责人和角色管理)
+为已登记的应用指定 Nexus 负责人。进入「应用 → 管理应用」或 `/settings/keys?view=apps`，
+负责人可以管理成员，签发、轮换和撤销本应用密钥。旧密钥不会因签发替换项而失效，确认服务端切换后再撤销。
+开发者仅管理本人签发的标准 AI 开发密钥；查看者只读。默认无成员，账号关联、项目身份和个人 Key 不授予应用权限。
+旧配置 `NEXUSPILOT_APPLICATION_KEY_VIEWERS` 仅作为没有成员记录时的只读授权。
 
 ### 个人 API Key（程序调用）
 

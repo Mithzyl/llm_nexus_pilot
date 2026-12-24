@@ -224,6 +224,32 @@ test("forwards login cookies and does not require a pre-existing user session", 
   }
 });
 
+/** Do not proxy ambiguous operator or App identities into a logged-in user's mutation. */
+test("application key writes need a browser session and matching CSRF, not operator headers", async () => {
+  const path = "me/applications/finance/keys";
+  let mutations = 0;
+  globalThis.fetch = (async (_input, init) => {
+    if (init?.method === "POST") mutations++;
+    return Response.json({ok:true});
+  }) as typeof fetch;
+  try {
+    for (const control of ["x-application-id","x-internal-api-key","x-external-user-id","authorization"]) {
+      const req = createRequest(path, {method:"POST",headers:{"content-type":"application/json",[control]:"foreign"},body:"{}"});
+      assert.equal((await POST(req,createContext(path))).status,403);
+    }
+    const missing = new NextRequest("http://localhost/api/nexus/"+path, {
+      method:"POST", headers:{origin:"http://localhost","content-type":"application/json"},body:"{}",
+    });
+    assert.equal((await POST(missing,createContext(path))).status,403);
+    assert.equal(mutations,0);
+    const allowed = createRequest(path, {method:"POST",headers:{"content-type":"application/json"},body:"{}"});
+    const response=await POST(allowed,createContext(path));
+    assert.equal(response.status,200);
+    assert.equal(response.headers.get("cache-control"),"no-store");
+    assert.equal(mutations,1);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("stops a business request when the browser session is unauthenticated", async () => {
   const upstreamUrls: string[] = [];
   globalThis.fetch = (async (input) => {

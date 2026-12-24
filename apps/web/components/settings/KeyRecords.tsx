@@ -16,10 +16,11 @@ function shortMask(key: RecordItem) {
   return suffix ? prefix.slice(0, 12) + "…" + suffix : key.masked_key;
 }
 
-/** Render masked records and reveal only non-secret properties when the user expands a row. */
-export function KeyRecords<T extends RecordItem>({ items, action, more, inactive = false, compact = false }: {
+/** Render masked records and optional rollout labels; never use the full key for display. */
+export function KeyRecords<T extends RecordItem>({ items, action, annotation, more, inactive = false, compact = false }: {
   items: T[];
   action?: (item: T) => ReactNode;
+  annotation?: (item: T) => ReactNode;
   more?: ReactNode;
   inactive?: boolean;
   compact?: boolean;
@@ -50,7 +51,7 @@ export function KeyRecords<T extends RecordItem>({ items, action, more, inactive
             <summary>
               <span className={styles.name}>
                 <Icon name="keys" size={19} />
-                <span><strong>{item.name}</strong><code>{shortMask(item)}</code></span>
+                <span><strong>{item.name}</strong><code>{shortMask(item)}</code>{annotation?.(item)}</span>
               </span>
               <span className={styles.permissions}>{item.scopes.map(scope => scope === "execute" ? "执行" : "读取").join("、")}</span>
               <span className={styles.last}>{localDate(item.last_used_at, "尚未使用")}</span>

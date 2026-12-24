@@ -24,6 +24,8 @@ from nexuspilot_api.features.identity.models.personal_api_key import UserApiKey 
 from nexuspilot_api.features.identity.models.platform_access import (  # noqa: F401
     ApplicationAccessPolicy,
     ApplicationApiKey,
+    ApplicationKeyIssuance,
+    ApplicationMember,
     ApplicationTokenReservation,
     RunApiAccess,
 )

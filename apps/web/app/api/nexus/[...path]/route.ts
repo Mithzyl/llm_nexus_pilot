@@ -421,7 +421,7 @@ function browserSystemPromptReferenceError(
 /**
  * Forward only the UI's explicitly allow-listed resources and force every
  * browser request into the authenticated user's ownership boundary.
- * Raw file uploads admit up to 20 MiB; JSON and ownership checks remain separate.
+ * Delegated App administration accepts a browser identity only. File uploads have separate limits.
  */
 async function proxy(request: NextRequest, context: RouteContext): Promise<Response> {
   if (!API_KEY) {
@@ -437,6 +437,12 @@ async function proxy(request: NextRequest, context: RouteContext): Promise<Respo
   }
 
   const isAuthenticationRoute = path[0] === "auth";
+  const isAppManagement = path[0] === "me" &&
+    (path[1] === "applications" || path[1] === "application-keys");
+  if (isAppManagement && ["x-internal-api-key", "x-application-id", "x-external-user-id", "authorization"]
+      .some(header => request.headers.has(header))) {
+    return Response.json({ detail: "应用管理仅接受浏览器登录身份。" }, { status: 403 });
+  }
   if (!["GET", "HEAD"].includes(request.method)) {
     if (!hasSameRequestOrigin(request)) {
       return Response.json({ detail: "请求来源未获授权。" }, { status: 403 });
@@ -455,6 +461,9 @@ async function proxy(request: NextRequest, context: RouteContext): Promise<Respo
     try {
       const principalResult = await fetchWorkspacePrincipal(request);
       if ("error" in principalResult) return principalResult.error;
+      if (isAppManagement && principalResult.principal.authentication_method !== "browser_session") {
+        return Response.json({ detail: "请登录后再管理应用。" }, { status: 403 });
+      }
       currentUserId = principalResult.principal.user_id;
       if (!["GET", "HEAD"].includes(request.method) &&
           principalResult.principal.authentication_method === "browser_session") {

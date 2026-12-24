@@ -74,6 +74,12 @@ const ALLOWED_ROUTES: readonly AllowedRoute[] = [
   { method: "POST", pattern: ["auth", "password", "change"] },
   { method: "GET", pattern: ["me", "api-keys"] },
   { method: "GET", pattern: ["me", "application-keys"] },
+  { method: "GET", pattern: ["me", "applications", ":app", "members"] },
+  { method: "PUT", pattern: ["me", "applications", ":app", "members"] },
+  { method: "POST", pattern: ["me", "applications", ":app", "members", "revoke"] },
+  { method: "POST", pattern: ["me", "applications", ":app", "keys"] },
+  { method: "DELETE", pattern: ["me", "applications", ":app", "keys", ":key"] },
+  { method: "POST", pattern: ["me", "applications", ":app", "keys", ":key", "rotate"] },
   { method: "POST", pattern: ["me", "api-keys"] },
   { method: "DELETE", pattern: ["me", "api-keys", ":id"] },
   { method: "GET", pattern: ["providers"] },
@@ -113,7 +119,11 @@ const ALLOWED_ROUTES: readonly AllowedRoute[] = [
 function matchesPattern(pathSegments: readonly string[], pattern: readonly RoutePatternSegment[]): boolean {
   return (
     pathSegments.length === pattern.length &&
-    pattern.every((segment, index) => segment === ":id" || segment === pathSegments[index])
+    pattern.every((segment, index) => {
+      if (segment === ":app") return /^[a-z][a-z0-9_]{0,63}$/.test(pathSegments[index]);
+      if (segment === ":key") return /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(pathSegments[index]);
+      return segment === ":id" || segment === pathSegments[index];
+    })
   );
 }
 

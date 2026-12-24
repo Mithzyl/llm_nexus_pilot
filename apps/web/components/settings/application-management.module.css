@@ -1,0 +1,81 @@
+.toolbar, .switcher, .controls, .dialog footer, .memberForm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.toolbar { justify-content: space-between; margin: 4px 0 18px; }
+.toolbar h3, .members h3 { margin: 0; font-size: 16px; }
+.switcher { gap: 4px; padding: 3px; border-radius: 10px; background: var(--panel); }
+.switcher button, .remove, .danger {
+  background: none; color: var(--muted); cursor: pointer; border: 0;
+  font: inherit; font-weight: 540; padding: 6px 12px; min-height: 36px; border-radius: 8px;
+}
+.switcher button[aria-pressed=true] {
+  background: var(--page); color: var(--text); font-weight: 640; box-shadow: 0 1px 4px var(--shadow);
+}
+.remove { color: var(--danger); }
+.remove:hover, .danger { background: var(--danger-soft); color: var(--danger); }
+.danger { font-weight: 650; border: 1px solid color-mix(in srgb, var(--danger) 42%, transparent); }
+.danger:hover { border-color: currentColor; }
+.annotation, .caption, .members p, .dialog p { color: var(--muted); font-size: 14px; }
+.annotation { display: block; font-size: 13px; line-height: 1.4; margin-top: 2px; }
+.controls { justify-content: flex-end; }
+.controls:last-child:not(:first-child) { margin-top: 14px; }
+.dialog {
+  width: min(490px, 100vw - 32px); max-height: calc(100dvh - 40px); overflow: auto;
+  background: var(--page); color: var(--text); padding: 28px;
+  border-radius: 18px; border: 1px solid var(--line); box-shadow: 0 20px 70px var(--shadow);
+  font: inherit; overflow-wrap: anywhere;
+}
+.dialog::backdrop { background: rgb(12 14 20 / .42); }
+.dialog .subtitle { margin: 0 0 6px; font-size: 13px; }
+.dialog h2 { font-size: 22px; line-height: 1.35; letter-spacing: -.04em; margin: 0 0 19px; }
+.dialog footer { justify-content: flex-end; padding-top: 20px; border-top: 1px solid var(--line); margin-top: 22px; }
+.dialog fieldset { min-width: 0; border: 0; margin: 0; padding: 0; }
+.dialog legend { font-weight: 620; padding: 0; }
+.dialog fieldset.issue, .memberForm label, .issue label:not(.choice) {
+  display: grid; gap: 7px; font-weight: 580;
+}
+.dialog fieldset.issue { gap: 14px; }
+.dialog .issue p, .members p { font-weight: 400; margin: 0; }
+.dialog .choice { display: inline-flex; align-items: center; gap: 7px; margin: 5px 15px 0 0; font-weight: 440; }
+.choice input { margin: 0; width: 16px; height: 16px; accent-color: var(--accent); }
+.dialog input:not([type=checkbox]), .memberForm input, .memberForm label select, .dialog label select {
+  background: var(--page); color: var(--text); font: inherit; font-weight: 420;
+  height: 40px; width: 100%; min-width: 0; max-width: 100%;
+  border-radius: 9px; border: 1px solid var(--line); padding: 0 12px;
+}
+.secret, .target { padding: 15px; background: var(--panel); border-radius: 10px; }
+.secret code, .target code, .members code { display: block; font-size: 13px; overflow-wrap: anywhere; }
+.secret code { user-select: all; }
+.dialog .error, .error { color: var(--danger); margin: 12px 0 0; }
+.members { padding: 15px 0; }
+.memberForm { align-items: end; margin-block: 14px 10px; }
+.memberForm label:first-child { flex: 1; min-width: 175px; }
+.memberForm label:nth-child(2) { min-width: 140px; }
+.members ul { margin: 24px 0 0; padding: 0; list-style: none; }
+.members li {
+  display: grid; align-items: center; gap: 16px;
+  grid-template-columns: minmax(0, 1fr) minmax(80px, .35fr) 185px;
+  min-height: 80px; border-top: 1px solid var(--line); padding: 12px 0; overflow-wrap: anywhere;
+}
+.members li:last-child { border-bottom: 1px solid var(--line); }
+.members code { color: var(--muted); }
+.members li .controls:last-child { margin: 0; }
+.caption { text-align: right; }
+@media (max-width: 660px) {
+  .members li { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; }
+  .members li > :last-child { grid-column: 1/-1; justify-self: start; }
+  .memberForm label:first-child { flex-basis: 100%; }
+  .memberForm label:nth-child(2) { flex: 1; min-width: 105px; }
+  .memberForm button { padding-inline: 10px; }
+  .dialog { padding: 22px 18px; }
+  .dialog input:not([type=checkbox]), .memberForm input, .memberForm label select, .dialog label select { font-size: 16px; }
+  .toolbar { gap: 10px 5px; }
+  .switcher button { padding-inline: 8px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dialog[open], .members { animation: appear .14s ease-out; }
+  @keyframes appear { from { transform: translateY(4px); opacity: .5; } }
+}

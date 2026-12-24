@@ -29,6 +29,7 @@ class AccessPolicyInput(BaseModel):
     token_limit: int | None = Field(None, gt=0, le=10**15, strict=True)
     requests_per_minute: int | None = Field(None, ge=1, le=1000000, strict=True)
     legacy_enabled: bool | None = Field(None, strict=True)
+    delegated_interfaces: list[Literal["standard", "ecosystem"]] | None = Field(None, max_length=2)
     public_ai_enabled: bool = Field(True, strict=True)
     is_enabled: bool = Field(True, strict=True)
 
@@ -70,6 +71,11 @@ class AppKeyView(ApiModel):
     revoked_at: datetime | None
 
 
+def delegated_interfaces(policy: ApplicationAccessPolicy) -> list[str]:
+    """Only an operator can enable delegated deep access; [] disables all self-service issue."""
+    return ["standard"] if policy.delegated_interfaces is None else policy.delegated_interfaces
+
+
 async def configure_access(db, app_id, payload):
     """Create one service-only resource owner, retaining historical mappings across policy edits."""
     from sqlalchemy.exc import IntegrityError
@@ -100,6 +106,8 @@ async def configure_access(db, app_id, payload):
             db.add(policy)
         if payload.legacy_enabled is not None:
             policy.legacy_enabled = payload.legacy_enabled
+        if payload.delegated_interfaces is not None:
+            policy.delegated_interfaces = sorted(set(payload.delegated_interfaces))
         app.is_enabled = payload.is_enabled
         policy.public_ai_enabled = payload.public_ai_enabled
         policy.models = list(dict.fromkeys(payload.models))
@@ -119,6 +127,7 @@ async def configure_access(db, app_id, payload):
         "requests_per_minute": policy.requests_per_minute,
         "is_enabled": app.is_enabled,
         "legacy_enabled": policy.legacy_enabled,
+        "delegated_interfaces": delegated_interfaces(policy),
     }
 
 
@@ -131,10 +140,17 @@ async def policy_for_management(db, app_id):
 
 
 async def issue_application_key(db, app_id, payload):
-    """Return a random secret exactly once, persisting only its verification material."""
+    """Issue through the internal operator path without implicitly delegating control."""
     await policy_for_management(db, app_id)
     if not (await db.get(Application, app_id)).is_enabled:
         raise HTTPException(403, "Application is disabled")
+    row, key = stage_application_key(db, app_id, payload)
+    await db.commit()
+    return {**AppKeyView.model_validate(row).model_dump(), "key": key}
+
+
+def stage_application_key(db, app_id, payload) -> tuple[ApplicationApiKey, str]:
+    """Stage a verifier. The caller must commit attribution before disclosing the secret once."""
     identifier = new_id()
     key = f"npa_{identifier}.{secrets.token_urlsafe(32)}"
     row = ApplicationApiKey(
@@ -148,8 +164,7 @@ async def issue_application_key(db, app_id, payload):
         expires_at=payload.expires_at,
     )
     db.add(row)
-    await db.commit()
-    return {**AppKeyView.model_validate(row).model_dump(), "key": key}
+    return row, key
 
 
 async def authenticate_service(db, request, *, interface, scope, app_id=None):

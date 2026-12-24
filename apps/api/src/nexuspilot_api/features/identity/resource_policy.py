@@ -9,6 +9,9 @@ INTERNAL_ROUTES = frozenset(
     {
         ("POST", "/internal/prompt-scenes"),
         ("PUT", "/internal/applications/{application_id}/access"),
+        ("GET", "/internal/applications/{application_id}/members"),
+        ("PUT", "/internal/applications/{application_id}/members"),
+        ("POST", "/internal/applications/{application_id}/members/revoke"),
         ("POST", "/internal/applications/{application_id}/keys"),
         ("GET", "/internal/applications/{application_id}/keys"),
         ("DELETE", "/internal/applications/{application_id}/keys/{key_id}"),

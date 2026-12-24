@@ -63,7 +63,7 @@ def service_headers(issued, name="finance", subject="account-001"):
 
 
 async def test_managed_key_ownership_and_rotation(resource_client):
-    """Only internal operators provision keys; rotation preserves owner, revocation bans reuse."""
+    """Internal issuance needs operator authority; key rotation preserves end-user mappings."""
     client = resource_client
     assert (await client.post(f"{BASE}/finance/keys", json={"name": "server"})).status_code == 401
     await register(client)

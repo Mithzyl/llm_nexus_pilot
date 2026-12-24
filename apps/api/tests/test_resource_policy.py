@@ -68,6 +68,12 @@ BROWSER_KEY_ROUTES = frozenset(
     {
         ("GET", "/me/api-keys"),
         ("GET", "/me/application-keys"),
+        ("GET", "/me/applications/{application_id}/members"),
+        ("PUT", "/me/applications/{application_id}/members"),
+        ("POST", "/me/applications/{application_id}/members/revoke"),
+        ("POST", "/me/applications/{application_id}/keys"),
+        ("POST", "/me/applications/{application_id}/keys/{key_id}/rotate"),
+        ("DELETE", "/me/applications/{application_id}/keys/{key_id}"),
         ("POST", "/me/api-keys"),
         ("DELETE", "/me/api-keys/{api_key_id}"),
     }

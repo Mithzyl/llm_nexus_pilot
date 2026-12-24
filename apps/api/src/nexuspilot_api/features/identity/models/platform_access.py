@@ -2,7 +2,15 @@
 
 from datetime import datetime
 
-from sqlalchemy import JSON, BigInteger, DateTime, ForeignKey, String
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    String,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from nexuspilot_api.models.base import Base, TimestampMixin, new_id, utc_now
@@ -21,7 +29,27 @@ class ApplicationAccessPolicy(TimestampMixin, Base):
     requests_per_minute: Mapped[int | None]
     legacy_enabled: Mapped[bool]
     public_ai_enabled: Mapped[bool]
+    delegated_interfaces: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
     version: Mapped[int]
+
+
+class ApplicationMember(TimestampMixin, Base):
+    """One revocable role per App and verified Nexus login; never an external user mapping."""
+
+    __tablename__ = "application_members"
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('owner','developer','viewer')", name="ck_application_member_role"
+        ),
+    )
+    application_id: Mapped[str] = mapped_column(
+        ForeignKey("application_access_policies.application_id"), primary_key=True
+    )
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.user_id"), primary_key=True, index=True)
+    role: Mapped[str] = mapped_column(String(16))
+    granted_by: Mapped[str | None] = mapped_column(ForeignKey("users.user_id"))
+    version: Mapped[int]
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ApplicationApiKey(Base):
@@ -41,6 +69,25 @@ class ApplicationApiKey(Base):
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ApplicationKeyIssuance(Base):
+    """Browser issuance provenance. Older and operator-issued keys remain production-only."""
+
+    __tablename__ = "application_key_issuances"
+    __table_args__ = (
+        UniqueConstraint("issued_by", "request_id", name="uq_application_issuer_request"),
+        CheckConstraint(
+            "environment IN ('production','development')", name="ck_application_key_environment"
+        ),
+    )
+    key_id: Mapped[str] = mapped_column(ForeignKey("application_api_keys.key_id"), primary_key=True)
+    issued_by: Mapped[str] = mapped_column(ForeignKey("users.user_id"))
+    request_id: Mapped[str] = mapped_column(String(36))
+    environment: Mapped[str] = mapped_column(String(16))
+    rotated_from_key_id: Mapped[str | None] = mapped_column(
+        ForeignKey("application_api_keys.key_id"), index=True
+    )
 
 
 class RunApiAccess(Base):
