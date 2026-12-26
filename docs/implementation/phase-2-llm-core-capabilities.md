@@ -141,7 +141,14 @@
 
 [定向模拟用例](../../apps/api/tests/test_model_pool_routing.py)使用隔离 SQLite、内存对象存储、模拟 HTTP
 和固定模型，覆盖跨供应商改选、冷却与容量、断流、取消、权限、期限、Worker、工具去重及迁移。
-没有调用真实模型，也不代表 MySQL 跨进程并发或实际供应商费用已验收。
+这组用例本身不证明 MySQL 跨进程行为。
+
+**2026-12-26 本机联合验收：** [独立 MySQL 8.4、MinIO、API、Worker 与 Chrome](../../output/security/model-pool-worker-browser-20261226.json)
+使用[本机 HTTP 模拟供应商](../../deployments/verification/README.md#模型池本机-mysql独立-worker-和浏览器)。
+主、备各一个名额，Worker 占用主模型时 API 选备用，两个名额都满时第三次请求返回 503，未新增 Run 或调用。
+首次明确 429 时原 Agent 只改选一次，工具执行后出现 429 则停止；上游 503 不重发，保留未确认用量。
+模拟端 14 次请求对应 14 条调用记录，三个 Agent 工作流各执行一次只读工具。未验证真实供应商账单。
+快速回复与 Agent 在途刷新可恢复，首轮失败直接刷新和预览思考等级仍有[前端限制](../frontend/phase-4-web-ui-plan.md#模型池浏览器验收)。
 
 ## 标准 AI 接口
 

@@ -1,0 +1,520 @@
+{
+  "date": "2026-12-26",
+  "product_commit": "16c3756",
+  "verification": "local_mysql_minio_http_browser",
+  "result": "routing_passed_browser_restore_partial",
+  "scope": {
+    "real_provider_requests": 0,
+    "external_application": false,
+    "fixture_credentials_included": false,
+    "provider_usage": "synthetic; no external charges or real invoices verified",
+    "worker": "nexuspilot_api.commands.workflow_worker",
+    "browser": "Playwright CLI 0.1.27, Chrome, real Next.js BFF with no request interception",
+    "review_policy": "never for these three synthetic tool workflows; not a change to the default policy"
+  },
+  "development": {
+    "migration": "20261223_0054 -> 20261226_0055 -> 20261226_0056",
+    "before_runs": 439,
+    "after_runs": 439,
+    "after_pools": 0,
+    "after_members": 0,
+    "after_routes": 0
+  },
+  "fixture": {
+    "mysql_container_and_minio_bucket": "nexus-p03-8df113acc3",
+    "migration": "20261226_0056",
+    "model_pool": "local-p03",
+    "pool_approval": "temporary API and Worker only",
+    "pids": {
+      "api": 68046,
+      "worker": 68060,
+      "web": 68061
+    },
+    "members": [
+      {
+        "target": "opencode/mock-primary",
+        "url": "http://127.0.0.1:18039/v1",
+        "priority": 10,
+        "capacity": 1
+      },
+      {
+        "target": "deepseek/mock-backup",
+        "url": "http://127.0.0.1:18040/v1",
+        "priority": 20,
+        "capacity": 1
+      }
+    ],
+    "cooldown_seconds": 45,
+    "minio_nonempty_objects": 320,
+    "stopped_after_check": true
+  },
+  "summary": {
+    "runs": 10,
+    "completed_runs": 8,
+    "expected_failed_runs": 2,
+    "http_calls": 14,
+    "attempts": 14,
+    "successful_generations": 11,
+    "explicit_429_zero_usage": 2,
+    "unknown_503_null_usage": 1,
+    "tool_calls": 3,
+    "tool_result_messages_seen_by_mock": 3,
+    "confirmed_input": 1100,
+    "confirmed_output": 220,
+    "confirmed_mock_cost": "0.001540",
+    "fixture_prices_per_million": {
+      "input": 1,
+      "output": 2
+    },
+    "standard_app_usage_only": {
+      "application_id": "pool_fixture",
+      "attempts": 4,
+      "input_tokens": 300,
+      "output_tokens": 60,
+      "unconfirmed_attempts": 1,
+      "held_tokens": 4157
+    }
+  },
+  "observations": [
+    {
+      "check": "quick_refresh",
+      "status": "pass",
+      "observed": "Reloaded the home route during generation. It reopened the original session, showed generating, then rendered mock-primary once. One Worker lease, attempt and saved answer. The agent-workflow probe returned the expected 404 for this quick Run."
+    },
+    {
+      "check": "worker_and_api_capacity",
+      "status": "pass",
+      "observed": "With the Worker blocked on primary, an App standard request selected backup and returned 200. A subsequent full-pool check sent a Worker request and a non-streaming Responses request, then a third standard request.",
+      "third_http": 503,
+      "third_error": "provider_unavailable",
+      "full_pool_samples": {
+        "fullBefore": {
+          "runs": 10,
+          "attempts": 14,
+          "http_requests": 14,
+          "active": [
+            "mock-primary",
+            "mock-backup"
+          ],
+          "tool_calls": 3
+        },
+        "fullAfter": {
+          "runs": 10,
+          "attempts": 14,
+          "http_requests": 14,
+          "active": [
+            "mock-primary",
+            "mock-backup"
+          ],
+          "tool_calls": 3
+        }
+      }
+    },
+    {
+      "check": "implicit_reasoning_from_preview",
+      "status": "limitation",
+      "observed": "A fresh model preview while primary was busy showed the spare's medium setting. The next new Agent submission, without a manual effort selection, excluded primary for reasoning_effort_unsupported. This is capability filtering, not failover."
+    },
+    {
+      "check": "agent_in_flight_refresh",
+      "status": "pass",
+      "observed": "Reloaded while the second model request carried the completed list_run_files result. Reopened the same session and workflow. Two HTTP requests and one completed tool before and after release; saved answer still present on subsequent reload."
+    },
+    {
+      "check": "agent_429_and_terminal_refresh",
+      "status": "pass",
+      "observed": "Fresh preview with both models eligible. One Run and one workflow: primary 429, backup issued a tool, backup received its result and answered. Reload kept the same attempt IDs and one answer."
+    },
+    {
+      "check": "cooldown",
+      "status": "pass",
+      "observed": "Standard request during cooldown used backup; the next request after the 45 second cooldown used primary."
+    },
+    {
+      "check": "after_tool_rejection",
+      "status": "pass",
+      "observed": "The post-tool 429 failed the workflow. No provider change or extra tool execution after reopening and reloading."
+    },
+    {
+      "check": "failed_first_turn_reload",
+      "status": "failed",
+      "observed": "New Agent session had no final_output.assistant_message_id after failure. The URL remained / and reloading showed a blank new chat. Reopening the saved session from the sidebar and then reloading /c/<session_id> restored the failed workflow, without resending."
+    },
+    {
+      "check": "ambiguous_503",
+      "status": "pass",
+      "observed": "One provider request, no retry or substitution. The failed attempt had NULL input, output and cost. The App held a reservation, not confirmed usage."
+    }
+  ],
+  "runs": [
+    {
+      "scenario": "quick_refresh",
+      "run_id": "6bc4eb6b-cfb2-4663-ba89-5220084d7afb",
+      "entry_point": "quick",
+      "quick_execution_id": "92427b18-d325-4fc2-a6f6-ed902dac88c9",
+      "lease_version": 1,
+      "session_id": "3bbe130c-1d8d-41d7-9ef6-0204215c6493",
+      "messages": {
+        "USER": 1,
+        "ASSISTANT": 1
+      },
+      "status": "COMPLETED",
+      "selected": [
+        "opencode/mock-primary"
+      ],
+      "actual_target": "opencode/mock-primary",
+      "attempt_count": 1,
+      "known_tokens": 120,
+      "unconfirmed": 0,
+      "confirmed_cost": "0.000140",
+      "tools": [],
+      "attempt_ids_unordered": [
+        "0f93531e-333b-43e4-bded-b5cb7d09642c"
+      ]
+    },
+    {
+      "scenario": "parallel_overflow",
+      "run_id": "27ddc7f5-fec4-40ed-96af-7a5b980b6ecc",
+      "entry_point": "standard",
+      "status": "COMPLETED",
+      "selected": [
+        "deepseek/mock-backup"
+      ],
+      "initial_exclusions": {
+        "opencode/mock-primary": [
+          "at_capacity"
+        ]
+      },
+      "actual_target": "deepseek/mock-backup",
+      "attempt_count": 1,
+      "known_tokens": 120,
+      "unconfirmed": 0,
+      "confirmed_cost": "0.000140",
+      "tools": [],
+      "attempt_ids_unordered": [
+        "45e58367-a142-4e7a-a8ac-9c7fcc60f3d5"
+      ]
+    },
+    {
+      "scenario": "agent_effort_filter_and_live_refresh",
+      "run_id": "85bfd4db-f8d6-4d73-a455-b09f6db1d487",
+      "entry_point": "agent",
+      "workflow_id": "a0d152da-4d6c-4edc-9fb7-aa7950dd1fee",
+      "workflow_status": "COMPLETED",
+      "execution_backend": "worker",
+      "model_call_count": 2,
+      "session_id": "8c27053c-fa0c-42ac-b283-23f557e1905f",
+      "messages": {
+        "ASSISTANT": 1,
+        "USER": 1
+      },
+      "status": "COMPLETED",
+      "selected": [
+        "deepseek/mock-backup"
+      ],
+      "initial_exclusions": {
+        "opencode/mock-primary": [
+          "reasoning_effort_unsupported"
+        ]
+      },
+      "actual_target": "deepseek/mock-backup",
+      "attempt_count": 2,
+      "known_tokens": 240,
+      "unconfirmed": 0,
+      "confirmed_cost": "0.000280",
+      "tools": [
+        {
+          "tool": "list_run_files",
+          "attempt_id": "afd9639a-8dd5-4fde-80f5-55c362b49c6e",
+          "provider_tool_call_id": "p03-files",
+          "status": "completed"
+        }
+      ],
+      "attempt_ids_unordered": [
+        "afd9639a-8dd5-4fde-80f5-55c362b49c6e",
+        "c4cc9ab3-ca12-435a-b4d9-18f9629fe615"
+      ]
+    },
+    {
+      "scenario": "agent_first_call_429_failover",
+      "run_id": "4ffb2715-2e0f-44ef-9dd8-657213a75a54",
+      "entry_point": "agent",
+      "workflow_id": "0f8b3576-9fcd-4003-a0df-0b9b1b84ac5a",
+      "workflow_status": "COMPLETED",
+      "execution_backend": "worker",
+      "model_call_count": 3,
+      "session_id": "647ed774-4101-4acb-b969-bd2236d9b7aa",
+      "messages": {
+        "USER": 1,
+        "ASSISTANT": 1
+      },
+      "status": "COMPLETED",
+      "selected": [
+        "opencode/mock-primary",
+        "deepseek/mock-backup"
+      ],
+      "switch_reason": "rate_limited",
+      "actual_target": "deepseek/mock-backup",
+      "attempt_count": 3,
+      "known_tokens": 240,
+      "unconfirmed": 0,
+      "confirmed_cost": "0.000280",
+      "tools": [
+        {
+          "tool": "list_run_files",
+          "attempt_id": "3271578f-d329-4e23-bfe8-9b9a66ce266e",
+          "provider_tool_call_id": "p03-files",
+          "status": "completed"
+        }
+      ],
+      "attempt_ids_unordered": [
+        "3271578f-d329-4e23-bfe8-9b9a66ce266e",
+        "9331b250-5cba-45bb-b34b-1df87e5d6f79",
+        "e44430d2-9b94-4be7-85ac-37fcdd9c5b7f"
+      ]
+    },
+    {
+      "scenario": "cooldown",
+      "run_id": "a74ea9fe-e1c4-4b20-9ed8-d44a8c3e726d",
+      "entry_point": "standard",
+      "status": "COMPLETED",
+      "selected": [
+        "deepseek/mock-backup"
+      ],
+      "initial_exclusions": {
+        "opencode/mock-primary": [
+          "cooldown"
+        ]
+      },
+      "actual_target": "deepseek/mock-backup",
+      "attempt_count": 1,
+      "known_tokens": 120,
+      "unconfirmed": 0,
+      "confirmed_cost": "0.000140",
+      "tools": [],
+      "attempt_ids_unordered": [
+        "85134bf3-aadb-4462-ac54-33b0b0dfe404"
+      ]
+    },
+    {
+      "scenario": "recovered",
+      "run_id": "bf6b7e5a-5315-4892-a6c6-b41826e14e46",
+      "entry_point": "standard",
+      "status": "COMPLETED",
+      "selected": [
+        "opencode/mock-primary"
+      ],
+      "actual_target": "opencode/mock-primary",
+      "attempt_count": 1,
+      "known_tokens": 120,
+      "unconfirmed": 0,
+      "confirmed_cost": "0.000140",
+      "tools": [],
+      "attempt_ids_unordered": [
+        "5df03111-643b-45ec-a410-ccdee6b2b146"
+      ]
+    },
+    {
+      "scenario": "agent_after_tool_429",
+      "run_id": "b2effeed-9eab-4485-8c34-90d9061b1726",
+      "entry_point": "agent",
+      "workflow_id": "dd470981-3e2e-4392-adf8-5ac2bf2b045e",
+      "workflow_status": "FAILED",
+      "execution_backend": "worker",
+      "model_call_count": 2,
+      "session_id": "4af56c17-8d7b-4a1e-9f75-35b133ed9bcd",
+      "messages": {
+        "USER": 1
+      },
+      "status": "FAILED",
+      "selected": [
+        "opencode/mock-primary"
+      ],
+      "actual_target": "opencode/mock-primary",
+      "attempt_count": 2,
+      "known_tokens": 120,
+      "unconfirmed": 0,
+      "confirmed_cost": "0.000140",
+      "tools": [
+        {
+          "tool": "list_run_files",
+          "attempt_id": "b5df657c-f958-4d21-b3ca-1b28c5547f66",
+          "provider_tool_call_id": "p03-files",
+          "status": "completed"
+        }
+      ],
+      "attempt_ids_unordered": [
+        "b5df657c-f958-4d21-b3ca-1b28c5547f66",
+        "12c7b184-ba45-409b-9701-12b74553634e"
+      ]
+    },
+    {
+      "scenario": "uncertain_503",
+      "run_id": "df92de83-ab04-4d18-aa46-d566b11183cc",
+      "entry_point": "standard",
+      "status": "FAILED",
+      "selected": [
+        "opencode/mock-primary"
+      ],
+      "actual_target": "opencode/mock-primary",
+      "attempt_count": 1,
+      "known_tokens": 0,
+      "unconfirmed": 1,
+      "confirmed_cost": null,
+      "tools": [],
+      "attempt_ids_unordered": [
+        "dbfc1e99-73cb-4ebc-87c0-310e34b4ec77"
+      ]
+    },
+    {
+      "scenario": "busy_worker",
+      "run_id": "5880cb30-a501-4819-973a-f5e47518c179",
+      "entry_point": "quick",
+      "quick_execution_id": "542b94bb-17b0-419e-bfbd-180c07d97e56",
+      "lease_version": 1,
+      "session_id": "e6175e12-03f4-4294-b223-489b32c902d2",
+      "messages": {
+        "USER": 1,
+        "ASSISTANT": 1
+      },
+      "status": "COMPLETED",
+      "selected": [
+        "opencode/mock-primary"
+      ],
+      "actual_target": "opencode/mock-primary",
+      "attempt_count": 1,
+      "known_tokens": 120,
+      "unconfirmed": 0,
+      "confirmed_cost": "0.000140",
+      "tools": [],
+      "attempt_ids_unordered": [
+        "74979a9d-3f7c-45f7-8ed3-214dfd174e62"
+      ]
+    },
+    {
+      "scenario": "busy_inline",
+      "run_id": "d92b9b0b-8782-427d-b5e9-b3448e2e8342",
+      "entry_point": "quick",
+      "session_id": "46ffda07-a219-4a4a-b4ef-070a293a13c0",
+      "messages": {
+        "USER": 1
+      },
+      "status": "COMPLETED",
+      "selected": [
+        "deepseek/mock-backup"
+      ],
+      "initial_exclusions": {
+        "opencode/mock-primary": [
+          "at_capacity"
+        ]
+      },
+      "actual_target": "deepseek/mock-backup",
+      "attempt_count": 1,
+      "known_tokens": 120,
+      "unconfirmed": 0,
+      "confirmed_cost": "0.000140",
+      "tools": [],
+      "attempt_ids_unordered": [
+        "65cc9c50-5146-4814-b9d8-bdf991283217"
+      ]
+    }
+  ],
+  "http_order": [
+    [
+      "QUICK",
+      "opencode",
+      200,
+      "-"
+    ],
+    [
+      "PARALLEL",
+      "deepseek",
+      200,
+      "-"
+    ],
+    [
+      "AGENT",
+      "deepseek",
+      200,
+      "issued list_run_files"
+    ],
+    [
+      "AGENT",
+      "deepseek",
+      200,
+      "received p03-files"
+    ],
+    [
+      "AGENT",
+      "opencode",
+      429,
+      "-"
+    ],
+    [
+      "AGENT",
+      "deepseek",
+      200,
+      "issued list_run_files"
+    ],
+    [
+      "AGENT",
+      "deepseek",
+      200,
+      "received p03-files"
+    ],
+    [
+      "COOLDOWN",
+      "deepseek",
+      200,
+      "-"
+    ],
+    [
+      "RECOVER",
+      "opencode",
+      200,
+      "-"
+    ],
+    [
+      "AFTER",
+      "opencode",
+      200,
+      "issued list_run_files"
+    ],
+    [
+      "AFTER",
+      "opencode",
+      429,
+      "received p03-files"
+    ],
+    [
+      "UNKNOWN",
+      "opencode",
+      503,
+      "-"
+    ],
+    [
+      "BUSY",
+      "opencode",
+      200,
+      "-"
+    ],
+    [
+      "BUSY",
+      "deepseek",
+      200,
+      "-"
+    ]
+  ],
+  "http_order_fields": [
+    "scenario_marker",
+    "adapter",
+    "mock_status",
+    "tool_exchange"
+  ],
+  "local_screenshots_only": [
+    "output/playwright/pool-p03-ERel7wGr/quick-restored.png",
+    "output/playwright/pool-p03-ERel7wGr/agent-failover-restored.png",
+    "output/playwright/pool-p03-ERel7wGr/agent-after-tool-stopped.png",
+    "output/playwright/pool-p03-ERel7wGr/agent-failed-session-restored.png"
+  ]
+}

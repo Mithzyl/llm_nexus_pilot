@@ -1,5 +1,40 @@
 # Docker 部署验证
 
+## 模型池：本机 MySQL、独立 Worker 和浏览器
+
+只在本机使用。要求 Docker Desktop 已有 `mysql:8.4`（不拉取）、本机 MinIO 正在运行、
+`apps/api/.env` 配有本机 MinIO 凭据、API 虚拟环境及 Web 依赖已安装。脚本新建独立 MySQL
+容器（127.0.0.1:13358）和同名桶，不迁移日常开发库。仅在子进程启用 `local-p03`；
+API 为 18038，Web 为 3138，供应商为 18039/18040，全部绑定 127.0.0.1。
+模型和池通过内部接口登记，供应商名称只用来选择协议，两个上游均为本地 HTTP 模拟服务。
+
+```bash
+apps/api/.venv/bin/python -u deployments/verification/serve_model_pool_fixture.py
+```
+
+出现 `READY` 后在全新浏览器会话打开 `http://127.0.0.1:3138/`。选择“平台默认”，每个标记
+使用新对话，Agent 案例明确选择“不审核”。在启动脚本的终端输入 `calls` 查看实际请求、
+`audit` 对照数据库、`usage` 查看仅标准接口测试应用的用量。暂停点一次有效，最长 150 秒；
+Agent 单次模型请求时限更短，见页面请求的 `timeout_seconds`，请及时释放。
+
+1. 快速回复发送 `P03-QUICK`，主模型等待时刷新；终端输入 `PARALLEL`，确认标准请求选备用、
+   排除原因为 `at_capacity`。输入 `release QUICK`，页面应恢复结果。此时目录可能仍显示备用模型的思考等级。
+2. 可选：在上述页面直接开启新 Agent 发送 `P03-AGENT`，观察中等思考能力筛选。验证真正故障转移时，
+   要在主模型空闲时刷新目录，确认没有显式思考要求。发送 `P03-AGENT`；主模型返回 429，
+   备用模型调用 `list_run_files` 并读取结果。首次停在工具回传后时刷新，输入 `release AGENT`。
+   已释放的同名暂停点不会再次阻塞。核对始终是一个工作流、一次工具执行；完成后刷新核对回答。
+3. 主模型 429 后 45 秒内且备用空闲时输入 `COOLDOWN`，到期后输入 `RECOVER`，检查目标先备后主。
+   新 Agent 发送 `P03-AFTER`，工具成功后才返回 429，检查停止且未重放。
+   输入 `UNKNOWN` 模拟 503，确认不自动切换，标准应用保留未确认额度。
+4. 等冷却期结束、刷新目录。快速回复发送 `P03-BUSY`，确认主模型等待后，在另一终端执行
+   `apps/api/.venv/bin/python -u deployments/verification/serve_model_pool_fixture.py --hold-spare`。
+   该命令检查模拟目录并经前端代理发送非流式请求。两条调用都为 `STARTED` 时输入 `PARALLEL`，
+   应在派发前返回 503。核对前后调用数相同，输入 `release BUSY`，确认两个原请求均成功。
+5. 核对 `audit` 无在途调用后输入 `stop`。关闭本次进程并停止验收 MySQL，保留容器和桶，不自动删除。
+
+[本地联合验证记录](../../output/security/model-pool-worker-browser-20261226.json)区分了标准接口、
+工作台、能力筛选及故障转移。固定 Token 和单价只用来对账，不能证明外部供应商的真实账单。
+
 ## 注册与敏感记忆本地联合验收
 
 `serve_identity_memory_fixture.py`使用已有本机MySQL/MinIO容器，创建独有验收库并运行实际
