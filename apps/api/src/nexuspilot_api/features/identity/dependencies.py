@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, HTTPException, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from nexuspilot_api.core.config import Settings, get_settings
@@ -22,6 +22,15 @@ from nexuspilot_api.infrastructure.database import get_database_session
 
 SESSION_COOKIE_NAME = "nexuspilot_session"
 CSRF_COOKIE_NAME = "nexuspilot_csrf"
+
+
+def require_operator(request: Request, response: Response) -> None:
+    """Reject mixed App identities on routes already protected by both internal keys."""
+    response.headers["Cache-Control"] = "no-store"
+    if any(
+        h in request.headers for h in ("x-application-id", "x-external-user-id", "authorization")
+    ):
+        raise HTTPException(403, "Application credentials cannot administer access")
 
 
 def require_browser_authentication_enabled(

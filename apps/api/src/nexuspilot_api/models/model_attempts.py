@@ -28,6 +28,7 @@ class LlmModelAttempt(Base):
     __tablename__ = "llm_attempts"
     __table_args__ = (
         Index("ix_attempt_run_task", "run_id", "task_id"),
+        Index("ix_attempt_target_completed", "provider", "model", "completed_at"),
         Index(
             "ix_attempt_run_status_started_id",
             "run_id",

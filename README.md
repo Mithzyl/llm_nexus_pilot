@@ -110,7 +110,7 @@ make api-run
 
 新版 Web 的轮次保存重试需要迁移 `20260912_0021`（新增 `llm_conversation_turns`，不修改旧消息字段）。先完成迁移再启动新版前端；不要只更新前端而保留旧数据库。完整轮次重试语义见[Session 与 Message](docs/implementation/phase-1-foundation.md#session-与-message)。
 
-文件上传及新对话正文保存均需启动MinIO；当前迁移链最新版本为 `20261223_0054`，包含正文对象引用、提交身份/执行所有权、项目文件、类型化记忆及版本/共享、用户指令、账号关联、App 接入策略和应用成员等结构。备份并确认目标库后执行 `make api-migrate`，再重启 API 和 Worker；2026-11-01服务器已备份升级至0050，其他环境仍须独立核对。PDF/Office还需按[执行器启动说明](docs/implementation/phase-7-tool-runtime-plan.md#office-执行器启动与权限)构建、检查镜像并启动执行器；未配置时明确拒绝PDF/Office，不会自动安装依赖。
+文件上传及新对话正文保存均需启动MinIO；当前迁移链最新版本为 `20261226_0055`，包含正文对象引用、提交身份/执行所有权、项目文件、类型化记忆及版本/共享、用户指令、账号关联、App 接入策略、应用成员及模型池等结构。备份并确认目标库后执行 `make api-migrate`，再重启 API 和 Worker；2026-11-01服务器已备份升级至0050，其他环境仍须独立核对。PDF/Office还需按[执行器启动说明](docs/implementation/phase-7-tool-runtime-plan.md#office-执行器启动与权限)构建、检查镜像并启动执行器；未配置时明确拒绝PDF/Office，不会自动安装依赖。
 
 #### 历史对话正文迁移与恢复
 
@@ -216,8 +216,12 @@ Responses路径尚未接入；本地PA联调角色已按用户要求切换为ope
 未指定时按启用模型的 `sort_order`、供应商名、模型标识升序确定唯一目标。该目标不可用时明确失败，
 不会静默切换供应商。`NEXUSPILOT_MODEL_IDLE_TIMEOUT_SECONDS` 默认 90 秒，只限制无有效进展的等待；
 已有更短期限继续生效。更改配置后重启 API 和 Worker，已接收的后台请求不会改选模型。
-本次没有新迁移；更新时先保证 Worker 能读取新请求，再让 API 接收默认入口任务。
+默认入口本身不需要新迁移；更新时先保证 Worker 能读取新请求，再让 API 接收默认入口任务。
 见[标准接口与限制](docs/implementation/phase-2-llm-core-capabilities.md#标准-ai-接口)。
+
+迁移至 `20261226_0055` 后，平台管理员可经 `/api/v1/internal/model-pools`
+[配置模型池和查看成员健康状态](docs/implementation/phase-2-llm-core-capabilities.md#模型池管理)。
+初始无池，启用池不会改变默认模型或分配请求。健康状态来自历史调用，不主动访问供应商。
 
 App 服务端可按[内部签发与限额](docs/implementation/phase-5-platform-identity-credentials.md#受控管理操作)
 取得正式 App Key，不向客户端或 Nexus 传递本应用的二级 Key。只有需要按用户运行 Agent、回放、

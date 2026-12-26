@@ -6,7 +6,10 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from nexuspilot_api.features.identity.dependencies import AuthenticatedPrincipalDependency
+from nexuspilot_api.features.identity.dependencies import (
+    AuthenticatedPrincipalDependency,
+    require_operator,
+)
 from nexuspilot_api.features.identity.models.applications import Application
 from nexuspilot_api.features.identity.models.platform_access import (
     ApplicationAccessPolicy,
@@ -132,15 +135,6 @@ async def masked_keys(db, application_id: str) -> list[AppKeyView]:
         .order_by(ApplicationApiKey.created_at.desc(), ApplicationApiKey.key_id)
     )
     return [AppKeyView.model_validate(row) for row in rows.mappings()]
-
-
-def require_operator(request: Request, response: Response):
-    """Do not combine administrator credentials with App or user identity assertions."""
-    response.headers["Cache-Control"] = "no-store"
-    if any(
-        h in request.headers for h in ("x-application-id", "x-external-user-id", "authorization")
-    ):
-        raise HTTPException(403, "Application credentials cannot administer access")
 
 
 router = APIRouter(

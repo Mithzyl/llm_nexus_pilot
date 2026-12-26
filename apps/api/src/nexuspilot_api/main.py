@@ -96,8 +96,14 @@ app.include_router(standard_ai_router)
 
 @app.exception_handler(RequestValidationError)
 async def validation_error_handler(request: Request, error: RequestValidationError):
-    """Redact authentication validation inputs while preserving other API error contracts."""
+    """Redact credentials and rejected pool inputs while preserving other API error contracts."""
 
+    if request.url.path.startswith("/api/v1/internal/model-pools"):
+        return JSONResponse(
+            status_code=422,
+            content={"detail": "模型池配置格式无效，请检查字段、类型和取值范围。"},
+            headers={"Cache-Control": "no-store"},
+        )
     if request.url.path.startswith(
         ("/api/v1/auth/", "/api/v1/internal/applications/", "/api/v1/me/applications/")
     ):

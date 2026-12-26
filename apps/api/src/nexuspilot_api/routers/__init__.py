@@ -32,6 +32,7 @@ from nexuspilot_api.routers import (
     internal_audit,
     knowledge,
     model_attempts,
+    model_pools,
     project_files,
     prompt_catalog,
     providers,
@@ -71,6 +72,7 @@ api_router.include_router(memory_sharing_router)
 api_router.include_router(runs.router)
 api_router.include_router(tasks.router)
 api_router.include_router(model_attempts.router)
+api_router.include_router(model_pools.router)
 api_router.include_router(run_artifacts.router)
 api_router.include_router(internal_audit.router)
 api_router.include_router(projects.router)
