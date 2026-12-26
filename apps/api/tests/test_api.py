@@ -5,7 +5,7 @@ from decimal import Decimal
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from nexuspilot_api.models import LlmTask
+from nexuspilot_api.models import AttemptStatus, LlmModelAttempt, LlmTask
 from nexuspilot_api.services.run_service import RUN_DETAIL_CHILD_LIMIT
 
 
@@ -102,6 +102,7 @@ async def test_run_task_attempt_and_detail_flow(client: httpx.AsyncClient) -> No
     detail = detail_response.json()
     assert len(detail["tasks"]) == 2
     assert len(detail["attempts"]) == 1
+    assert detail["model_attempt_count"] == 1
     assert Decimal(detail["cost_used"]) == Decimal("0.012500")
 
 
@@ -109,7 +110,7 @@ async def test_run_detail_bounds_growth_histories(
     client: httpx.AsyncClient,
     test_database_session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Verify the compatibility aggregate cannot return an unbounded task history."""
+    """Keep detail pages bounded while counting every model call in the requested Run."""
 
     run = await create_test_run(client)
     async with test_database_session_factory() as db_session:
@@ -131,7 +132,24 @@ async def test_run_detail_bounds_growth_histories(
     assert len(detail["tasks"]) == RUN_DETAIL_CHILD_LIMIT
     assert detail["tasks_has_more"] is True
     assert detail["attempts_has_more"] is False
+    assert detail["model_attempt_count"] == 0
     assert detail["artifacts_has_more"] is False
+
+    other_run = await create_test_run(client)
+    async with test_database_session_factory() as db_session:
+        db_session.add_all(
+            LlmModelAttempt(
+                run_id=run_id, provider="fixture", model="fixed",
+                status=AttemptStatus.CANCELLED, retry_count=2,
+            )
+            for run_id in [run["run_id"]] * (RUN_DETAIL_CHILD_LIMIT + 3) + [other_run["run_id"]]
+        )
+        await db_session.commit()
+
+    detail = (await client.get(f"/api/v1/runs/{run['run_id']}")).json()
+    assert len(detail["attempts"]) == RUN_DETAIL_CHILD_LIMIT
+    assert detail["attempts_has_more"] is True
+    assert detail["model_attempt_count"] == RUN_DETAIL_CHILD_LIMIT + 3
 
 
 async def test_task_dependency_must_belong_to_same_run(client: httpx.AsyncClient) -> None:

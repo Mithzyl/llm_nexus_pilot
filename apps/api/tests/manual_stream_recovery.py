@@ -66,8 +66,8 @@ class ReplyStream(httpx.AsyncByteStream):
         yield b"data: [DONE]\n\n"
 
 
-def serve(role, db_path, api_key, shared_objects, control):
-    """Run one isolated API or independent Worker with no development credentials or endpoints."""
+def serve(role, db_path, api_key, shared_objects, control, *, infrastructure=None):
+    """Use SQLite or private loopback MySQL/MinIO, never a live model."""
     for key in list(os.environ):
         if key.startswith("NEXUSPILOT_"):
             del os.environ[key]
@@ -76,7 +76,7 @@ def serve(role, db_path, api_key, shared_objects, control):
     settings = config.Settings(
         _env_file=None,
         environment="test",
-        database_url=f"sqlite+aiosqlite:///{db_path}",
+        **(infrastructure or {"database_url": f"sqlite+aiosqlite:///{db_path}"}),
         api_key=api_key,
         workflow_execution_backend="worker",
         default_model="openai/test-model",
@@ -99,11 +99,23 @@ def serve(role, db_path, api_key, shared_objects, control):
     from nexuspilot_api.models import Base, LlmModelCatalogVersion
     from nexuspilot_api.models.base import utc_now
 
-    store = FakeObjectStorage()
-    store.objects = shared_objects
-    database_session_factory.configure(info={"body_storage": store})
-    app.dependency_overrides[get_object_storage] = lambda: store
-    workflow_worker.ObjectStorage = lambda: store
+    if infrastructure is None:
+        store = FakeObjectStorage()
+        store.objects = shared_objects
+        database_session_factory.configure(info={"body_storage": store})
+        app.dependency_overrides[get_object_storage] = lambda: store
+        workflow_worker.ObjectStorage = lambda: store
+    else:
+        from nexuspilot_api.services.agent_file_tool_service import AgentFileToolService
+
+        execute = AgentFileToolService.execute
+
+        async def record_tool(self, **kwargs):
+            """Count actual dispatches independently from the deduplicated SQL records."""
+            control["tool_dispatches"] += 1
+            return await execute(self, **kwargs)
+
+        AgentFileToolService.execute = record_tool
 
     async def respond(request):
         """Count simulated HTTP requests and distinguish returned tool results from proposals."""
@@ -125,9 +137,10 @@ def serve(role, db_path, api_key, shared_objects, control):
     async def lifespan(application):
         """Seed the scratch database and bind one fixed transport before taking requests."""
         if role == "api":
-            async with engine.begin() as conn:
-                await conn.exec_driver_sql("PRAGMA journal_mode=WAL")
-                await conn.run_sync(Base.metadata.create_all)
+            if infrastructure is None:
+                async with engine.begin() as conn:
+                    await conn.exec_driver_sql("PRAGMA journal_mode=WAL")
+                    await conn.run_sync(Base.metadata.create_all)
             async with database_session_factory() as db:
                 db.add(registered_agent_test_model())
                 db.add(

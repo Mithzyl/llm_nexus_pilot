@@ -328,6 +328,8 @@ export type ModelAttempt = {
 export type RunDetail = Run & {
   tasks: Array<Record<string, unknown>>;
   attempts: ModelAttempt[];
+  /** Whole-Run logical calls; older APIs return just the bounded attempts list. */
+  model_attempt_count?: number;
   artifacts: Array<Record<string, unknown>>;
   tasks_has_more: boolean;
   attempts_has_more: boolean;

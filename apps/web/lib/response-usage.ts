@@ -1,4 +1,17 @@
-import type { RunDetail } from "./types";
+import type { Run, RunDetail } from "./types";
+
+/** Show logical calls for the selected Run, never counting transport retries or tool results. */
+export function quickModelCallCount(
+  run: Run | RunDetail | null,
+  observed?: { runId: string; count: number } | null,
+): string {
+  if (!run) return "—";
+  if ("attempts" in run) {
+    if (run.model_attempt_count != null) return String(run.model_attempt_count);
+    return String(run.attempts.length) + (run.attempts_has_more ? "+" : "");
+  }
+  return observed?.runId === run.run_id ? String(observed.count) : "—";
+}
 
 /** Restore quick-response totals across file-tool rounds; incomplete/unknown totals stay unknown. */
 export function quickResponseUsageFromRun(run: RunDetail) {

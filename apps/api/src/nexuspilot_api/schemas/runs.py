@@ -62,6 +62,9 @@ class RunDetail(RunRead):
 
     tasks: list[TaskRead]
     attempts: list[ModelAttemptRead]
+    model_attempt_count: int = Field(
+        ge=0, description="Logical model calls across the entire Run, excluding HTTP retries."
+    )
     artifacts: list[RunArtifactRead]
     tasks_has_more: bool = False
     attempts_has_more: bool = False

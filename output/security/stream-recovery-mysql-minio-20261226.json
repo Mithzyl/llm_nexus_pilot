@@ -1,0 +1,288 @@
+{
+  "date_utc": "2026-12-26",
+  "tested_commit": "260749a",
+  "description": "Nexus 工作台快速回复和 Agent：本地浏览器、独立 Worker、真实 MySQL 和 MinIO 验收。合成数据，非线上联调。",
+  "fixture": "apps/api/tests/manual_stream_mysql_minio.py",
+  "command": "env PYTHONPATH=apps/api/src:packages/models/src apps/api/.venv/bin/python apps/api/tests/manual_stream_mysql_minio.py",
+  "components": {
+    "browser": "Playwright CLI / Chrome",
+    "api_worker_separate_processes": true,
+    "api_pid": 94454,
+    "worker_pid": 94461,
+    "mysql": "8.4.11",
+    "alembic_head": "20261226_0056",
+    "minio_image": "minio/minio:RELEASE.2025-06-13T11-33-47Z",
+    "isolation": "new local Docker containers, fresh schema and bucket, loopback only",
+    "provider": "openai/test-model via local HTTPX MockTransport; no real model API",
+    "agent_review_policy": "never",
+    "tool": "list_run_files (synthetic sample.txt attachment)"
+  },
+  "protocol": [
+    "q1/a1：首段到达后刷新、切换至新对话并返回，关闭原标签页，仅保留空白标签。在页面关闭期间放出第二段，按 SQL 引用读取 MinIO，重新打开原会话，再放出第三段，最后刷新核对保存结果。",
+    "q2/a2：首段到达后刷新并显式取消。q3/a3：首段到达后切换再返回，关闭并重新打开，显式取消。均再次刷新并输入未发送的问题，检查发送按钮。",
+    "每次运行先请求工具，再把真实工具结果反馈给模型继续回答。计数包含这两次预期请求。浏览器写入记录从首段出现后开始。按每次前后的独立计数差值与 SQL 逐 Run 核对。",
+    "取消后放开本地模拟输出门控，再查全部 Run 和 MinIO。该项不等同真实供应商的远端取消、退款或迟到回包注入。"
+  ],
+  "observed": {
+    "runs": 6,
+    "completed": 2,
+    "cancelled": 4,
+    "simulated_provider_requests": 12,
+    "continuations_with_tool_result": 6,
+    "observed_tool_dispatches": 6,
+    "interrupted_streams": 4,
+    "real_model_api_calls": 0,
+    "model_or_tool_replays": 0,
+    "persisted_records_unchanged_after_releasing_gate": true
+  },
+  "runs": [
+    {
+      "case": "q1",
+      "run_id": "ce77c988-7195-473a-867c-583188e97109",
+      "run_status": "COMPLETED",
+      "execution_id": "91bab905-c48c-4a54-af12-e4460fb80b6d",
+      "mode": "quick",
+      "status": "completed",
+      "model_calls": 2,
+      "unknown_attempts": 0,
+      "tool_calls": 1,
+      "minio_deltas": 3,
+      "ordered_prefix": true,
+      "final_messages": 1,
+      "final_matches_minio": true,
+      "transport_counts": {
+        "model_requests": 2,
+        "tool_dispatches": 1,
+        "continuations_with_tool_result": 1,
+        "interrupted_streams": 0
+      },
+      "browser_steps": [
+        "sent",
+        "reload",
+        "away",
+        "switched",
+        "reopen",
+        "final",
+        "persisted",
+        "assistant-count"
+      ],
+      "writes_after_first_fragment": [],
+      "while_page_closed": {
+        "run_id": "ce77c988-7195-473a-867c-583188e97109",
+        "run_status": "RUNNING",
+        "execution_id": "91bab905-c48c-4a54-af12-e4460fb80b6d",
+        "mode": "quick",
+        "status": "running",
+        "model_calls": 2,
+        "unknown_attempts": 0,
+        "tool_calls": 1,
+        "minio_deltas": 2,
+        "ordered_prefix": true,
+        "final_messages": 0
+      },
+      "only_blank_tab_open": true,
+      "reopened_with_two_fragments": true,
+      "final_browser_messages_after_reload": 1
+    },
+    {
+      "case": "a1",
+      "run_id": "4856b5fd-0b47-440a-9c10-004f96cf6907",
+      "run_status": "COMPLETED",
+      "execution_id": "9c58d0d0-0811-4bad-aef3-1154d85b3051",
+      "mode": "agent",
+      "status": "COMPLETED",
+      "model_calls": 2,
+      "unknown_attempts": 0,
+      "tool_calls": 1,
+      "minio_deltas": 3,
+      "ordered_prefix": true,
+      "final_messages": 1,
+      "final_matches_minio": true,
+      "transport_counts": {
+        "model_requests": 2,
+        "tool_dispatches": 1,
+        "continuations_with_tool_result": 1,
+        "interrupted_streams": 0
+      },
+      "browser_steps": [
+        "sent",
+        "reload",
+        "away",
+        "switched",
+        "reopen",
+        "final",
+        "persisted",
+        "assistant-count"
+      ],
+      "writes_after_first_fragment": [],
+      "while_page_closed": {
+        "run_id": "4856b5fd-0b47-440a-9c10-004f96cf6907",
+        "run_status": "RUNNING",
+        "execution_id": "9c58d0d0-0811-4bad-aef3-1154d85b3051",
+        "mode": "agent",
+        "status": "RUNNING",
+        "model_calls": 2,
+        "unknown_attempts": 0,
+        "tool_calls": 1,
+        "minio_deltas": 2,
+        "ordered_prefix": true,
+        "final_messages": 0
+      },
+      "only_blank_tab_open": true,
+      "reopened_with_two_fragments": true,
+      "final_browser_messages_after_reload": 1
+    },
+    {
+      "case": "q2",
+      "run_id": "a2e3548a-430c-4083-b7d4-8d090422511d",
+      "run_status": "CANCELLED",
+      "execution_id": "f814cc8c-887e-475f-8f2c-60b36dd6fdc8",
+      "mode": "quick",
+      "status": "cancelled",
+      "model_calls": 2,
+      "unknown_attempts": 1,
+      "tool_calls": 1,
+      "minio_deltas": 1,
+      "ordered_prefix": true,
+      "final_messages": 0,
+      "transport_counts": {
+        "model_requests": 2,
+        "tool_dispatches": 1,
+        "continuations_with_tool_result": 1,
+        "interrupted_streams": 1
+      },
+      "browser_steps": [
+        "sent",
+        "reload",
+        "stop",
+        "reopen"
+      ],
+      "writes_after_first_fragment": [
+        "runs/a2e3548a-430c-4083-b7d4-8d090422511d/cancel"
+      ],
+      "cancelled_after_reload": true,
+      "composer_enabled_after_typing": true
+    },
+    {
+      "case": "a2",
+      "run_id": "42f7da94-2151-470d-a1a9-3bc2d262f24c",
+      "run_status": "CANCELLED",
+      "execution_id": "1b6a0db9-18f2-4b75-ac92-8e0a61fdb677",
+      "mode": "agent",
+      "status": "CANCELLED",
+      "model_calls": 2,
+      "unknown_attempts": 1,
+      "tool_calls": 1,
+      "minio_deltas": 1,
+      "ordered_prefix": true,
+      "final_messages": 0,
+      "transport_counts": {
+        "model_requests": 2,
+        "tool_dispatches": 1,
+        "continuations_with_tool_result": 1,
+        "interrupted_streams": 1
+      },
+      "browser_steps": [
+        "sent",
+        "reload",
+        "visible_after_layout",
+        "stop",
+        "reopen"
+      ],
+      "writes_after_first_fragment": [
+        "agent-workflows/1b6a0db9-18f2-4b75-ac92-8e0a61fdb677/cancel"
+      ],
+      "cancelled_after_reload": true,
+      "composer_enabled_after_typing": true
+    },
+    {
+      "case": "q3",
+      "run_id": "7a999b0f-f49f-433e-bc34-334e10dfd2a8",
+      "run_status": "CANCELLED",
+      "execution_id": "66c43c0c-c551-43a3-b23c-76cae434e831",
+      "mode": "quick",
+      "status": "cancelled",
+      "model_calls": 2,
+      "unknown_attempts": 1,
+      "tool_calls": 1,
+      "minio_deltas": 1,
+      "ordered_prefix": true,
+      "final_messages": 0,
+      "transport_counts": {
+        "model_requests": 2,
+        "tool_dispatches": 1,
+        "continuations_with_tool_result": 1,
+        "interrupted_streams": 1
+      },
+      "browser_steps": [
+        "sent",
+        "away",
+        "switched",
+        "tab_reopened",
+        "visible_after_layout",
+        "stop",
+        "reopen"
+      ],
+      "writes_after_first_fragment": [
+        "runs/7a999b0f-f49f-433e-bc34-334e10dfd2a8/cancel"
+      ],
+      "cancelled_after_reload": true,
+      "composer_enabled_after_typing": true
+    },
+    {
+      "case": "a3",
+      "run_id": "20d7046c-9f2b-469f-9935-6a615edb0314",
+      "run_status": "CANCELLED",
+      "execution_id": "5394b28d-4de8-4cfd-b014-bf72e799bd7d",
+      "mode": "agent",
+      "status": "CANCELLED",
+      "model_calls": 2,
+      "unknown_attempts": 1,
+      "tool_calls": 1,
+      "minio_deltas": 1,
+      "ordered_prefix": true,
+      "final_messages": 0,
+      "transport_counts": {
+        "model_requests": 2,
+        "tool_dispatches": 1,
+        "continuations_with_tool_result": 1,
+        "interrupted_streams": 1
+      },
+      "browser_steps": [
+        "sent",
+        "away",
+        "switched",
+        "tab_reopened",
+        "visible_after_layout",
+        "stop",
+        "reopen"
+      ],
+      "writes_after_first_fragment": [
+        "agent-workflows/5394b28d-4de8-4cfd-b014-bf72e799bd7d/cancel"
+      ],
+      "cancelled_after_reload": true,
+      "composer_enabled_after_typing": true
+    }
+  ],
+  "original_finding": {
+    "component": "260749a:apps/web/app/page.tsx:3326",
+    "finding": "快速回复的 Attempt 卡片有调用 ID 就显示 1。q1 完成后浏览器显示 1，模拟供应商和 MySQL 均为 2。"
+  },
+  "follow_up_after_counter_fix": {
+    "fixture": "same synthetic provider, fresh local MySQL and MinIO, separate Worker",
+    "run_id": "1ebf4a87-cfc4-4b72-a1fc-088830a5d90a",
+    "execution_id": "27f96bc6-11ae-4825-b35a-aa96c5c57b36",
+    "run_status": "COMPLETED",
+    "browser_model_calls": {"live": 2, "live_reloaded": 2, "saved": 2, "saved_reloaded": 2, "history": 2},
+    "simulated_provider_requests": 2,
+    "mysql_model_calls": 2,
+    "tool_dispatches": 1,
+    "tool_continuations": 1,
+    "minio_deltas": 3,
+    "final_matches_minio": true,
+    "final_messages": 1,
+    "real_model_api_calls": 0
+  },
+  "screenshots_directory": "output/playwright/mysql-minio-resume-sMeQhohH",
+  "limits": "No real model, provider billing, API process crash, independent reviewer or remote deployment verification. Unknown attempts are the interrupted model calls, not unknown Run states."
+}

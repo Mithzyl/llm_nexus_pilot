@@ -65,7 +65,7 @@ import type {
 } from "../lib/types";
 import { readStreamEvents, replayCommittedStreamEvents } from "../lib/sse";
 import { readQuickProgress, type QuickDraft } from "../lib/quick-progress";
-import { quickResponseUsageFromRun } from "../lib/response-usage";
+import { quickModelCallCount, quickResponseUsageFromRun } from "../lib/response-usage";
 import {
   applyReasoningStreamEvent,
   isReasoningPresentation,
@@ -380,6 +380,7 @@ export default function Home() {
     EMPTY_AGENT_EVENT_STATE,
   );
   const [attemptId, setAttemptId] = useState<string | null>(null);
+  const [observedQuickCalls, setObservedQuickCalls] = useState<{ runId: string; count: number } | null>(null);
   const [contextEvidenceResult, setContextEvidenceResult] = useState<{
     contextBuildId: string;
     evidence: ContextBuildEvidence | null;
@@ -530,6 +531,7 @@ export default function Home() {
   const evidenceAttemptId = isInspectingHistoricalRun
     ? inspectedRunEvidence?.attemptId ?? null
     : attemptId;
+  const quickCallCount = quickModelCallCount(evidenceRun, isInspectingHistoricalRun ? null : observedQuickCalls);
   const evidenceUsage = isInspectingHistoricalRun
     ? inspectedRunEvidence?.usage ?? null
     : runUsage;
@@ -2134,7 +2136,8 @@ export default function Home() {
         const cancelled = await cancelPreparedRun(quickRunId);
         localExecution?.current?.abort();
         if (sessionRestoreRequestId.current !== viewId) return;
-        setRun(current => current?.run_id === cancelled.run_id ? cancelled : current);
+        // The cancellation response has no child records. Retain any loaded attempt totals.
+        setRun(current => current?.run_id === cancelled.run_id ? { ...current, ...cancelled } : current);
         if (cancelled.status === "cancelled") confirmQuickStop(quickRunId);
         if (cancelled.status === "cancelled" && workspacePrincipal) {
           for (const saved of readPendingSubmissions(window.localStorage, workspacePrincipal.user_id)) {
@@ -2216,6 +2219,7 @@ export default function Home() {
       setRun: guardViewUpdate(isCurrent, setRun),
       setRunModelFacts: guardViewUpdate(isCurrent, setRunModelFacts),
       setAttemptId: guardViewUpdate(isCurrent, setAttemptId),
+      setObservedQuickCalls: guardViewUpdate(isCurrent, setObservedQuickCalls),
       setRunUsage: guardViewUpdate(isCurrent, setRunUsage),
       resetAgentWorkflowFacts: guardViewUpdate(isCurrent, resetAgentWorkflowFacts),
       clearCommittedDraft: guardViewUpdate(isCurrent, clearCommittedDraft),
@@ -2434,6 +2438,7 @@ export default function Home() {
 
       const responseController = new AbortController();
       let visibleRound: string | null = null;
+      const observedAttempts = new Set<string>();
       executionRequest.preparing = false;
       executionRequest.current = responseController;
       if (isCurrent()) activeRequestController.current = responseController;
@@ -2464,6 +2469,12 @@ export default function Home() {
       const applyResponseEvent = async (event: Parameters<typeof applyReasoningStreamEvent>[1]) => {
         const data = event.data;
         const eventAttemptId = data.attempt_id ?? event.response_id;
+        // The stream keeps one root id for cancellation; each tool round has its own source.
+        const source = typeof data.source_attempt_id === "string" ? data.source_attempt_id : eventAttemptId;
+        if (source && !observedAttempts.has(source)) {
+          observedAttempts.add(source);
+          view.setObservedQuickCalls({ runId: createdRun.run_id, count: observedAttempts.size });
+        }
         if (eventAttemptId) {
           activeResponseAttemptId.current = eventAttemptId;
           view.setAttemptId(eventAttemptId);
@@ -2484,7 +2495,6 @@ export default function Home() {
               ? {...item, content: "", content_preview: "", progress} : item));
         }
         if (event.type === "response.text.delta" && data.delta) {
-          const source = typeof data.source_attempt_id === "string" ? data.source_attempt_id : eventAttemptId;
           if (source && source !== visibleRound) {
             visibleRound = source;
             latestAssistantText.current = "";
@@ -3322,9 +3332,11 @@ export default function Home() {
                 <strong>{formatCost(evidenceUsage?.cost)}</strong>
               </article>
               <article className="run-metric">
-                <span>{evidenceWorkflow ? "模型调用" : "Attempt"}</span>
-                <strong>{evidenceWorkflow ? evidenceWorkflow.model_call_count : evidenceAttemptId ? "1" : "—"}</strong>
-                <small>{evidenceWorkflow ? evidenceWorkflow.max_model_calls ? `上限 ${evidenceWorkflow.max_model_calls} 次` : "未设调用上限" : evidenceAttemptId ? "已记录调用" : "等待调用"}</small>
+                <span>模型调用</span>
+                <strong>{evidenceWorkflow ? evidenceWorkflow.model_call_count : quickCallCount}</strong>
+                <small>{evidenceWorkflow
+                  ? evidenceWorkflow.max_model_calls ? `上限 ${evidenceWorkflow.max_model_calls} 次` : "未设调用上限"
+                  : quickCallCount === "—" ? "等待调用" : "不含传输重试"}</small>
               </article>
             </div>
           )}

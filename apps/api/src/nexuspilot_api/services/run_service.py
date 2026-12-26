@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from fastapi import HTTPException, status
-from sqlalchemy import and_, desc, or_, select
+from sqlalchemy import and_, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from nexuspilot_api.core.errors import (
@@ -122,8 +122,8 @@ async def get_run_detail(db_session: AsyncSession, run_id: str) -> dict:
     """Load a Run with bounded child snapshots for the legacy aggregate response.
 
     Each child collection is capped at ``RUN_DETAIL_CHILD_LIMIT`` and reports whether
-    additional rows exist. Callers must use the dedicated cursor endpoints to read the
-    complete growth history.
+    additional rows exist. The model call total covers all attempts, not transport
+    retries. Only truncated snapshots require a separate count for the authorized Run.
     """
 
     run = await require_run(db_session, run_id)
@@ -154,6 +154,13 @@ async def get_run_detail(db_session: AsyncSession, run_id: str) -> dict:
     tasks_has_more = len(tasks) > RUN_DETAIL_CHILD_LIMIT
     tasks = tasks[:RUN_DETAIL_CHILD_LIMIT]
     attempts_has_more = len(model_attempts) > RUN_DETAIL_CHILD_LIMIT
+    model_attempt_count = len(model_attempts)
+    if attempts_has_more:
+        model_attempt_count = await db_session.scalar(
+            select(func.count())
+            .select_from(LlmModelAttempt)
+            .where(LlmModelAttempt.run_id == run_id)
+        )
     model_attempts = model_attempts[:RUN_DETAIL_CHILD_LIMIT]
     model_attempt_ids = [model_attempt.attempt_id for model_attempt in model_attempts]
     provider_transport_attempts = (
@@ -211,6 +218,7 @@ async def get_run_detail(db_session: AsyncSession, run_id: str) -> dict:
         **run.__dict__,
         "tasks": tasks,
         "attempts": model_attempt_details,
+        "model_attempt_count": model_attempt_count,
         "artifacts": run_artifacts,
         "tasks_has_more": tasks_has_more,
         "attempts_has_more": attempts_has_more,
