@@ -17,6 +17,9 @@ CASES = (
     "RECOVER",
     "AFTER",
     "UNKNOWN",
+    "AUTO",
+    "MEDIUM",
+    "OFF",
 )
 
 
@@ -35,7 +38,7 @@ class ProviderLedger:
             return [dict(item) for item in self.calls]
 
     def handle(self, provider, body):
-        """Identify the synthetic case, reject unknown traffic, and assess actual tool returns."""
+        """Identify the synthetic case; retain only tool and allowlisted wire-control facts."""
         messages = body["messages"]
         text = json.dumps(messages)
         markers = re.findall(r"P03-([A-Z]+)", text)
@@ -69,6 +72,8 @@ class ProviderLedger:
         wait = status == 200 and (
             case in {"QUICK", "BUSY"} or (case == "AGENT" and has_result)
         )
+        thinking = body.get("thinking", {}).get("type")
+        effort = body.get("reasoning_effort")
         item = {
             "case": case,
             "provider": provider,
@@ -77,6 +82,11 @@ class ProviderLedger:
             "tool_result_received": has_result,
             "issued_tool": tool and status == 200,
             "waiting": wait,
+            "thinking": thinking if thinking in ("enabled", "disabled") else None,
+            "reasoning_effort": effort if effort in ("low", "high", "max") else None,
+            "has_reasoning_controls": any(
+                field in body for field in ("reasoning", "thinking", "reasoning_effort")
+            ),
         }
         with self.lock:
             self.calls.append(item)

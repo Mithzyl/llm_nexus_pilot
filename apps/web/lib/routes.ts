@@ -1,3 +1,5 @@
+import type { AgentWorkflowSummary, Run } from "./types";
+
 export type NexusWorkspaceRoute =
   | { kind: "home" }
   | { kind: "conversation"; sessionId: string }
@@ -38,19 +40,31 @@ export function conversationPath(sessionId: string): string {
   return `/c/${encodeURIComponent(sessionId)}`;
 }
 
-/**
- * Return a new conversation route only after its first submission can be
- * reconstructed from durable facts, avoiding an App Router remount mid-stream.
- */
+export type SubmissionSnapshot =
+  | Pick<Run, "run_id" | "session_id" | "status">
+  | Pick<AgentWorkflowSummary, "run_id" | "workflow_execution_id" | "status">;
+
+/** A durable failed or cancelled turn is restorable even without a final Assistant message. */
+export function isPersistedSubmissionTerminal(
+  submitted: Pick<Run, "run_id" | "session_id">,
+  snapshot: SubmissionSnapshot,
+): boolean {
+  if (!submitted.session_id || snapshot.run_id !== submitted.run_id) return false;
+  if ("workflow_execution_id" in snapshot) {
+    return Boolean(snapshot.workflow_execution_id) &&
+      ["completed", "failed", "cancelled", "outcome_unknown"].includes(snapshot.status);
+  }
+  return snapshot.session_id === submitted.session_id &&
+    ["completed", "failed", "cancelled"].includes(snapshot.status);
+}
+
+/** Replace only the new-chat URL. A late result must not replace another visible conversation. */
 export function terminalConversationNavigationTarget(
   currentRoute: NexusWorkspaceRoute,
   sessionId: string,
   hasRestorableTerminalFacts: boolean,
 ): string | null {
-  if (!hasRestorableTerminalFacts) return null;
-  if (currentRoute.kind === "conversation" && currentRoute.sessionId === sessionId) {
-    return null;
-  }
+  if (!hasRestorableTerminalFacts || currentRoute.kind !== "home") return null;
   return conversationPath(sessionId);
 }
 

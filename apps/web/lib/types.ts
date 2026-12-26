@@ -112,6 +112,7 @@ export type ProviderName =
 export type ProviderCatalog = {
   providers: ProviderName[];
   pool_routing?: boolean;
+  pool_reasoning?: ReasoningOptions;
   /** Absent on older servers; null means no usable default and requires manual selection. */
   platform_default?: { provider: ProviderName; model: string } | null;
   models_by_provider: Partial<Record<ProviderName, string[]>>;
@@ -144,9 +145,15 @@ export type ModelReasoningEffort =
 
 export type ModelReasoningSelection = ModelReasoningEffort | "disabled";
 
-export type ModelReasoningPolicy = {
+/** "auto" is only a composer choice: never send it as a model effort. */
+export type ComposerReasoningSelection = ModelReasoningSelection | "auto";
+
+export type ReasoningOptions = {
   supported_efforts: readonly ModelReasoningEffort[];
   supports_disable: boolean;
+};
+
+export type ModelReasoningPolicy = ReasoningOptions & {
   default_enabled: boolean;
   default_effort: ModelReasoningEffort;
   profile_version: string;
@@ -161,6 +168,7 @@ export type ModelDirectoryEntry = {
   model_id: string;
   is_default?: boolean;
   pool_routing?: boolean;
+  pool_reasoning?: ReasoningOptions | null;
   provider: ProviderName;
   model_identifier: string;
   display_name: string;

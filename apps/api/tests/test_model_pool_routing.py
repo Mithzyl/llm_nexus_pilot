@@ -410,6 +410,60 @@ async def test_workspace_preview_and_request_capability_filter(
         }
 
 
+async def test_workspace_pool_efforts_follow_eligible_members_not_preview(
+    client, pool, test_database_session_factory
+):
+    """Offer only eligible portable choices; resolve the selected member's own mapping."""
+    from test_api import create_test_run
+
+    from nexuspilot_api.models import LlmRegisteredModel
+
+    async with test_database_session_factory() as db:
+        for name, efforts, disable in (
+            ("primary", {"low": "low", "medium": "high"}, False),
+            ("backup", {"medium": "medium", "xhigh": "xhigh"}, True),
+        ):
+            await db.execute(
+                update(LlmRegisteredModel)
+                .where(LlmRegisteredModel.model_identifier == name)
+                .values(
+                    reasoning_supported_efforts_json=list(efforts),
+                    reasoning_supports_disable=disable,
+                    reasoning_effort_mapping_json=efforts,
+                )
+            )
+        await db.commit()
+    directory = (await client.get("/api/v1/models")).json()
+    preview = next(row for row in directory if row["is_default"])
+    assert preview["reasoning_supported_efforts"] == ["low", "medium"]
+    assert preview["pool_reasoning"] == {
+        "supported_efforts": ["low", "medium", "xhigh"],
+        "supports_disable": True,
+    }
+    assert all(not row.get("pool_reasoning") for row in directory if not row["is_default"])
+    constrained = (await client.get("/api/v1/models?requires_structured_output=true")).json()
+    filtered = next(row for row in constrained if row["is_default"])
+    assert filtered["pool_reasoning"]["supported_efforts"] == ["medium", "xhigh"]
+    assert not pool.calls
+    for choice, target, source, value in (
+        (None, "primary", "model_default", "high"),
+        ({"enabled": True, "effort": "xhigh"}, "backup", "request", "xhigh"),
+        ({"enabled": False}, "backup", "request", None),
+    ):
+        run = await create_test_run(client)
+        request = {"run_id": run["run_id"], "input": "hello", "model": "default"}
+        if choice is not None:
+            request["reasoning"] = choice
+        response = await client.post("/api/v1/responses", json=request)
+        assert response.status_code == 200, response.text[:350]
+        async with test_database_session_factory() as db:
+            attempt = await db.scalar(
+                select(LlmModelAttempt).where(LlmModelAttempt.run_id == run["run_id"])
+            )
+            assert attempt.model == target and attempt.reasoning_source == source
+            assert attempt.reasoning_provider_options_json == {"provider_value": value}
+
+
 async def test_agent_call_limit_does_not_reset_during_failover(resource_client, pool):
     """The same workflow cannot gain another physical attempt by switching provider."""
     headers = service_headers(await default_key(resource_client))

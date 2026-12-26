@@ -1,7 +1,7 @@
 import type {
+  ComposerReasoningSelection,
   ModelDirectoryEntry,
   ModelReasoningPolicy,
-  ModelReasoningSelection,
   ProviderCatalog,
   ProviderName,
   SubmittedModel,
@@ -13,7 +13,7 @@ export type ModelSelection = {
   followDefault?: boolean;
 };
 
-/** Keep a routed default distinct from the current preview and the legacy fixed selection. */
+/** Keep pool choices separate from the preview model's own, possibly empty, effort profile. */
 export function modelDirectoryToProviderCatalog(
   entries: ModelDirectoryEntry[],
 ): ProviderCatalog {
@@ -53,6 +53,7 @@ export function modelDirectoryToProviderCatalog(
   const hasDefaultContract = entries.some(entry => entry.is_default !== undefined);
   return {
     ...(entries.some(entry => entry.pool_routing) ? {pool_routing: true} : {}),
+    ...(target?.pool_routing && target.pool_reasoning ? {pool_reasoning: target.pool_reasoning} : {}),
     ...(hasDefaultContract ? {
       platform_default: target ? { provider: target.provider, model: target.model_identifier } : null,
     } : {}),
@@ -63,14 +64,16 @@ export function modelDirectoryToProviderCatalog(
   };
 }
 
-/** Keep a reasoning choice only when the newly selected model supports it. */
+/** Enter a pool without inherited constraints; keep only compatible settings on fixed models. */
 export function resolveModelReasoningSelection(
   policy: ModelReasoningPolicy,
-  currentSelection: ModelReasoningSelection,
-): ModelReasoningSelection {
+  currentSelection: ComposerReasoningSelection,
+  followDefault = false,
+): ComposerReasoningSelection {
+  if (followDefault) return "auto";
   if (currentSelection === "disabled") {
     if (policy.supports_disable) return currentSelection;
-  } else if (policy.supported_efforts.includes(currentSelection)) {
+  } else if (currentSelection !== "auto" && policy.supported_efforts.includes(currentSelection)) {
     return currentSelection;
   }
   return policy.default_enabled ? policy.default_effort : "disabled";

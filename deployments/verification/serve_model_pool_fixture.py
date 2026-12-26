@@ -363,11 +363,18 @@ def hold_spare():
 
 
 def audit(password):
-    """Read only synthetic IDs, status, counters and route decisions from the isolated schema."""
+    """Compare submitted constraints with resolved controls, never reading messages or secrets."""
     queries = {
-        "route": "SELECT run_id,target,entry_point,decisions_json FROM llm_run_model_routes ORDER BY created_at",
+        "route": (
+            "SELECT run_id,target,entry_point,decisions_json,requirements_json "
+            "FROM llm_run_model_routes ORDER BY created_at"
+        ),
         "run": "SELECT run_id,status,cost_used FROM llm_runs ORDER BY created_at",
-        "attempt": "SELECT run_id,attempt_id,model,status,error_code,input_tokens,output_tokens,estimated_cost,context_build_id FROM llm_attempts ORDER BY started_at",
+        "attempt": (
+            "SELECT run_id,attempt_id,model,status,error_code,input_tokens,output_tokens,"
+            "estimated_cost,context_build_id,reasoning_source,reasoning_enabled,reasoning_effort "
+            "FROM llm_attempts ORDER BY started_at"
+        ),
         "tools": "SELECT attempt_id,tool_name,status,provider_tool_call_id FROM llm_tool_calls",
         "quick": "SELECT run_id,status,response_execution_id,lease_version FROM quick_response_executions",
         "agent": "SELECT run_id,workflow_execution_id,status,model_call_count,execution_backend FROM llm_agent_workflow_executions",
@@ -380,6 +387,9 @@ def audit(password):
             result[key] = list(q.fetchall())
         for row in result["route"]:
             row["decisions"] = json.loads(row.pop("decisions_json"))
+            row["requested_reasoning"] = json.loads(row.pop("requirements_json"))[
+                "reasoning"
+            ]
     return result
 
 

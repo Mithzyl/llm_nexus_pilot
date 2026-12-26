@@ -48,13 +48,13 @@ import type {
   AgentWorkflowNodeResult,
   AgentWorkflowResult,
   AgentWorkflowSummary,
+  ComposerReasoningSelection,
   ContextBuildEvidence,
   Message,
   MessageRole,
   MessageSummary,
   ProviderCatalog,
   ProviderName,
-  ModelReasoningSelection,
   ReasoningPresentation,
   ReasoningBlockSnapshot,
   Run,
@@ -125,9 +125,11 @@ import {
 } from "../lib/model-catalog";
 import {
   conversationPath,
+  isPersistedSubmissionTerminal,
   resolveWorkspacePath,
   terminalConversationNavigationTarget,
   workspaceRouteKey,
+  type SubmissionSnapshot,
 } from "../lib/routes";
 import {
   isPersistedResponseOutputTruncated,
@@ -306,7 +308,8 @@ function createLocalMessage(
 /**
  * Render the workspace and coordinate durable API flow, distinguishing confirmed cancellation
  * from a local response abort whose server-side outcome is not yet known.
- * Keep the model preview separate from an explicit target when saving the original request.
+ * Save the submitted target and explicit effort, never the pool preview's implicit preference.
+ * Keep a confirmed terminal turn addressable even when no Assistant message was produced.
  */
 export default function Home() {
   const pathname = usePathname();
@@ -352,7 +355,7 @@ export default function Home() {
   const [reasoningDisplayPolicy, setReasoningDisplayPolicy] =
     useState<ReasoningDisplayPolicy>("hidden");
   const [reasoningEffort, setReasoningEffort] =
-    useState<ModelReasoningSelection>("medium");
+    useState<ComposerReasoningSelection>("auto");
   const [draft, setDraft] = useState("");
   const memoryDisclosures = useRef<{sessionId: string | null; items: MemoryDisclosureSelection[]}>({sessionId: null, items: []});
   const [disclosureRevision, setDisclosureRevision] = useState(0);
@@ -468,6 +471,11 @@ export default function Home() {
           selectedModel
         ]
       : undefined;
+  // Older catalogs only have the preview policy. It may limit the menu, never force a choice.
+  const reasoningOptions = followDefault
+    ? providerCatalog.pool_reasoning ?? selectedReasoningPolicy
+    : selectedReasoningPolicy;
+  const submittedReasoning = createReasoningConfiguration(reasoningEffort, reasoningOptions);
   const latestContextBuildId =
     run && "attempts" in run ? run.attempts.at(-1)?.context_build_id ?? null : null;
   const contextEvidence =
@@ -828,7 +836,7 @@ export default function Home() {
     );
   }, []);
 
-  /** Restore fixed preferences or follow the server's routed default using its current preview. */
+  /** Initialize a fixed model's policy or leave the pool's actual member free to choose its own. */
   const applyInitialModelSelection = useCallback((catalog: ProviderCatalog) => {
     const preferred = workspacePrincipal
       ? readModelPreference(window.localStorage, workspacePrincipal.user_id) : null;
@@ -844,13 +852,9 @@ export default function Home() {
       catalog.reasoning_policies_by_provider_model?.[initialSelection.provider]?.[
         initialSelection.model
       ];
-    if (initialReasoningPolicy) {
-      setReasoningEffort(
-        initialReasoningPolicy.default_enabled
-          ? initialReasoningPolicy.default_effort
-          : "disabled",
-      );
-    }
+    setReasoningEffort(initialReasoningPolicy
+      ? resolveModelReasoningSelection(initialReasoningPolicy, "auto", initialSelection.followDefault)
+      : "auto");
     const initialReasoningCapabilities =
       catalog.reasoning_capabilities_by_provider_model?.[initialSelection.provider]?.[
         initialSelection.model
@@ -1141,8 +1145,12 @@ export default function Home() {
     if (result.error) setErrorMessage(result.error.public_message);
   }
 
-  /** Restore current Run facts, then follow nonterminal snapshots without re-executing it. */
-  async function restoreAgentWorkflowForRun(runId: string, assistantLocalId?: string) {
+  /** Recover by reading only. A disconnected submitter can confirm its turn from these snapshots. */
+  async function restoreAgentWorkflowForRun(
+    runId: string,
+    assistantLocalId?: string,
+    onSnapshot?: (snapshot: SubmissionSnapshot) => void,
+  ) {
     resetAgentWorkflowFacts();
     const requestId = workflowRestoreRequestId.current;
     let summary: AgentWorkflowSummary;
@@ -1157,6 +1165,7 @@ export default function Home() {
         // Restoring a running Run must keep observing it instead of freezing on that read.
         const quickRun = await getRun(runId);
         if (workflowRestoreRequestId.current !== requestId) return;
+        onSnapshot?.(quickRun);
         setRun(quickRun);
         if (["pending", "running", "cancel_requested"].includes(quickRun.status)) {
           const recovery = new AbortController();
@@ -1166,6 +1175,7 @@ export default function Home() {
             read: (signal) => getRun(runId, signal),
             apply: (updatedRun) => {
               if (workflowRestoreRequestId.current !== requestId) return;
+              onSnapshot?.(updatedRun);
               setRun(updatedRun);
               if (!["pending", "running", "cancel_requested"].includes(updatedRun.status) &&
                   updatedRun.session_id && activeSessionIdValue.current === updatedRun.session_id) {
@@ -1186,6 +1196,7 @@ export default function Home() {
     }
 
     setExecutionMode("agent");
+    onSnapshot?.(summary);
     setAgentWorkflow(summary);
     setMessages((current) => current.map((message) =>
       message.local_id === assistantLocalId
@@ -1216,6 +1227,7 @@ export default function Home() {
     try {
       const result = await getAgentWorkflowResult(summary.workflow_execution_id);
       if (workflowRestoreRequestId.current !== requestId) return;
+      onSnapshot?.(result);
       applyAgentWorkflowResult(result, assistantLocalId);
       if (!["pending", "running", "waiting_for_input"].includes(result.status)) {
         const updatedRun = await getRun(runId);
@@ -1237,6 +1249,7 @@ export default function Home() {
       apply: async (result, signal) => {
         if (workflowRestoreRequestId.current !== requestId) return;
         // Apply the durable answer even when event replay is temporarily unavailable.
+        onSnapshot?.(result);
         applyAgentWorkflowResult(result, assistantLocalId);
         setErrorMessage((current) => current === "暂时无法更新执行进度，正在重试读取；请勿重复提交。" ? null : current);
         try {
@@ -1271,7 +1284,7 @@ export default function Home() {
   }
 
   /**
-   * Start the general tool loop with the selected logical or explicit model and review policy;
+   * Start the general tool loop with the submitted target, optional effort and review policy;
    * Follow a finite Worker acknowledgement or inline stream through saved results;
    * never duplicate the backend-created final Message when the connection ends.
    */
@@ -1298,7 +1311,7 @@ export default function Home() {
         reviewPolicy,
         maxParallelAgents,
         idempotencyKey: crypto.randomUUID(),
-        reasoning: createReasoningConfiguration(reasoningEffort, selectedReasoningPolicy),
+        reasoning: submittedReasoning,
       }),
       controller.signal,
     );
@@ -2086,7 +2099,8 @@ export default function Home() {
    * Submit one atomic Run/Message turn, then stream its anchored quick or Agent response.
    * Replace optimistic messages with saved records before deciding whether the turn is finished.
    * Keep the previous execution facts until uploads and new-turn persistence succeed.
-   * Save the alias itself for automatic routing; a replay must not pin the preview.
+   * Preserve the same optional effort in both modes and replays. A session can be restored
+   * from a confirmed failed turn even if the server never saved an Assistant message.
    */
   async function submitCurrentDraft() {
     const input = draft.trim();
@@ -2149,8 +2163,30 @@ export default function Home() {
     let submittedRunId: string | null = null;
     let submittedAssistantLocalId: string | null = null;
     let submittedSessionId: string | null = null;
-    let hasRestorableTerminalFacts = false;
+    let pendingSubmission: PendingSubmission | null = null;
+    let hasSavedQuickMessage = false;
     let syncNotificationSessionId = activeSessionId;
+
+    /** Preserve the current view and sidebar; never navigate after a switch or a new draft. */
+    function keepSubmittedConversation(restorable: boolean) {
+      if (!submittedSessionId || !isCurrent() || window.location.pathname !== pathname) return;
+      const path = terminalConversationNavigationTarget(workspaceRoute, submittedSessionId, restorable);
+      if (!path) return;
+      restoredRouteKey.current = workspaceRouteKey({kind: "conversation", sessionId: submittedSessionId});
+      window.history.replaceState(null, "", path);
+    }
+
+    /** Keep the address before clearing the exact submission, including failures with no answer. */
+    function confirmSubmission(snapshot: SubmissionSnapshot) {
+      if (!submittedRunId || !isPersistedSubmissionTerminal(
+        {run_id: submittedRunId, session_id: submittedSessionId}, snapshot,
+      )) return;
+      keepSubmittedConversation(true);
+      if (pendingSubmission) {
+        finishPendingSubmission(window.localStorage, pendingSubmission.owner, pendingSubmission.id);
+        pendingSubmission = null;
+      }
+    }
 
     if (syncNotificationSessionId) {
       publishConversationSyncEvent("submission-started", syncNotificationSessionId);
@@ -2196,7 +2232,6 @@ export default function Home() {
       }
       if (uploadController.signal.aborted) return;
       view.setUploadProgress("");
-      let pendingSubmission: PendingSubmission | null = null;
       if (workspacePrincipal) {
         const previous = (await reconcileSavedSubmissions(
           readPendingSubmissions(window.localStorage, workspacePrincipal.user_id)
@@ -2219,12 +2254,12 @@ export default function Home() {
               structured_output_mode: followDefault ? "prompted_json" : agentStructuredOutputMode(selectedProvider as ProviderName),
               timeout_seconds: 60 },
             reviewPolicy, maxParallelAgents, idempotencyKey: crypto.randomUUID(),
-            reasoning: createReasoningConfiguration(reasoningEffort, selectedReasoningPolicy),
+            reasoning: submittedReasoning,
           }),
         } : {...identity, version: 2, mode: "quick", responseKey: crypto.randomUUID(),
           response: {...target,
             timeout_seconds: null,
-            reasoning: createReasoningConfiguration(reasoningEffort, selectedReasoningPolicy),
+            reasoning: submittedReasoning,
             reasoning_display_policy: reasoningDisplayPolicy}};
         savePendingSubmission(window.localStorage, pendingSubmission);
       }
@@ -2309,10 +2344,7 @@ export default function Home() {
         executionRequest.preparing = false;
         const workflowResult = await executeAgentWorkflow(createdRun, assistantMessage, isCurrent,
           executionRequest, pendingSubmission?.mode === "quick" ? undefined : pendingSubmission?.workflow);
-        if (pendingSubmission && ["completed", "failed", "cancelled", "outcome_unknown"].includes(workflowResult.status)) {
-          finishPendingSubmission(window.localStorage, pendingSubmission.owner, pendingSubmission.id);
-        }
-        hasRestorableTerminalFacts = Boolean(workflowResult.final_output?.assistant_message_id);
+        confirmSubmission(workflowResult);
         return;
       }
 
@@ -2331,7 +2363,7 @@ export default function Home() {
           ...target,
           input,
           timeout_seconds: null,
-          reasoning: createReasoningConfiguration(reasoningEffort, selectedReasoningPolicy),
+          reasoning: submittedReasoning,
           reasoning_display_policy: reasoningDisplayPolicy,
           idempotency_key: crypto.randomUUID(),
           stream: true,
@@ -2406,7 +2438,7 @@ export default function Home() {
             if (!completedText) throw new Error("响应没有可保存的文本。");
             if (data.assistant_message_id) {
               const savedMessageId = data.assistant_message_id;
-              hasRestorableTerminalFacts = true;
+              hasSavedQuickMessage = true;
               view.setAssistantSaved(true);
               view.setMessages(current => current.map(message => message.local_id === assistantMessage.local_id
                 ? {...message, message_id: savedMessageId, saving: false} : message));
@@ -2418,7 +2450,7 @@ export default function Home() {
               source_model_attempt_id: responseResult?.id,
               metadata_json: responseMessageMetadata(responseResult?.finish_reason),
             });
-            hasRestorableTerminalFacts = true;
+            hasSavedQuickMessage = true;
             view.setAssistantSaved(true);
             view.setMessages((current) =>
               current.map((message) =>
@@ -2473,10 +2505,7 @@ export default function Home() {
         );
       }
       if (pendingSubmission) {
-        const terminalRun = await getRun(createdRun.run_id);
-        if (["completed", "failed", "cancelled"].includes(terminalRun.status)) {
-          finishPendingSubmission(window.localStorage, pendingSubmission.owner, pendingSubmission.id);
-        }
+        confirmSubmission(await getRun(createdRun.run_id));
       }
     } catch (error) {
       if (executionRequest.current?.signal.aborted) {
@@ -2502,6 +2531,7 @@ export default function Home() {
         await restoreAgentWorkflowForRun(
           submittedRunId,
           submittedAssistantLocalId ?? undefined,
+          confirmSubmission,
         );
       }
     } finally {
@@ -2517,6 +2547,7 @@ export default function Home() {
           signal: recovery.signal,
           read: (signal) => getRun(runId, signal),
           apply: (updatedRun) => {
+            confirmSubmission(updatedRun);
             view.setRun((current) => current?.run_id === runId ? updatedRun : current);
             if (updatedRun.status === "cancelled") {
               view.setMessages((current) => current.map((message) =>
@@ -2544,20 +2575,8 @@ export default function Home() {
       if (ownsExecution && !isCurrent() && submittedSessionId === activeSessionIdValue.current) {
         void restoreSessionHandler.current(submittedSessionId!);
       }
-      if (isCurrent() && submittedSessionId) {
-        const navigationTarget = terminalConversationNavigationTarget(
-          workspaceRoute,
-          submittedSessionId,
-          hasRestorableTerminalFacts,
-        );
-        if (navigationTarget) {
-          restoredRouteKey.current = workspaceRouteKey({
-            kind: "conversation",
-            sessionId: submittedSessionId,
-          });
-          window.history.replaceState(null, "", navigationTarget);
-        }
-      }
+      // A saved quick reply still has a stable address if the following Run read failed.
+      keepSubmittedConversation(hasSavedQuickMessage);
     }
   }
 
@@ -3042,11 +3061,12 @@ export default function Home() {
                       disabled={isSending || pendingProjectFiles.length + pendingUploadFiles.length >= 10}
                       onSelect={file => setPendingProjectFiles(current => [...current, file])} />}
                   </div>
-                  {selectedReasoningPolicy && (selectedReasoningPolicy.supported_efforts.length > 0 || selectedReasoningPolicy.supports_disable) && (
+                  {reasoningOptions && (reasoningOptions.supported_efforts.length > 0 || reasoningOptions.supports_disable) && (
                     <ReasoningSettings
                       effort={reasoningEffort}
-                      supportedEfforts={selectedReasoningPolicy.supported_efforts}
-                      supportsDisable={selectedReasoningPolicy.supports_disable}
+                      allowAutomatic={followDefault}
+                      supportedEfforts={reasoningOptions.supported_efforts}
+                      supportsDisable={reasoningOptions.supports_disable}
                       displayPolicy={reasoningDisplayPolicy}
                       presentationCapability={
                         executionMode === "response"
@@ -3077,11 +3097,9 @@ export default function Home() {
                       }
                       const nextReasoningPolicy =
                         providerCatalog.reasoning_policies_by_provider_model?.[provider]?.[model];
-                      if (nextReasoningPolicy) {
-                        setReasoningEffort((current) =>
-                          resolveModelReasoningSelection(nextReasoningPolicy, current),
-                        );
-                      }
+                      setReasoningEffort((current) => nextReasoningPolicy
+                        ? resolveModelReasoningSelection(nextReasoningPolicy, current, automatic)
+                        : "auto");
                       const nextReasoningCapabilities =
                         providerCatalog.reasoning_capabilities_by_provider_model?.[provider]?.[
                           model

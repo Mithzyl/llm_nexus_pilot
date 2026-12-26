@@ -85,7 +85,7 @@ async def get_models(
     requires_tools: bool = False,
     requires_vision: bool = False,
 ) -> list[ModelDirectoryEntryRead]:
-    """Preview the eligible default without creating a Run, reserving slots or dispatching."""
+    """Preview the default and pool-wide effort choices without changing any model profile."""
     from nexuspilot_models.errors import ModelProviderError
 
     from nexuspilot_api.core.config import get_settings
@@ -108,6 +108,7 @@ async def get_models(
         except ModelProviderError:
             return entries
         choice.entry.is_default = True
+        choice.entry.pool_reasoning = choice.reasoning_options()
     return entries
 
 

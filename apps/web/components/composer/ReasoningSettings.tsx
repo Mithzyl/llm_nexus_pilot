@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 
 import type {
+  ComposerReasoningSelection,
   ModelReasoningEffort,
-  ModelReasoningSelection,
 } from "../../lib/types";
 import {
   availableReasoningDisplayPolicies,
@@ -15,17 +15,19 @@ import {
 export type { ReasoningDisplayPolicy } from "../../lib/reasoning-settings";
 
 type ReasoningSettingsProps = {
-  effort: ModelReasoningSelection;
+  effort: ComposerReasoningSelection;
+  allowAutomatic?: boolean;
   supportedEfforts: readonly ModelReasoningEffort[];
   supportsDisable: boolean;
   displayPolicy: ReasoningDisplayPolicy;
   presentationCapability: ReasoningPresentationCapability;
   disabled?: boolean;
-  onEffortChange: (effort: ModelReasoningSelection) => void;
+  onEffortChange: (effort: ComposerReasoningSelection) => void;
   onDisplayPolicyChange: (policy: ReasoningDisplayPolicy) => void;
 };
 
-const EFFORT_LABELS: Record<ModelReasoningSelection, string> = {
+const EFFORT_LABELS: Record<ComposerReasoningSelection, string> = {
+  auto: "自动",
   disabled: "关闭",
   minimal: "最少",
   low: "较低",
@@ -41,9 +43,10 @@ const DISPLAY_LABELS: Record<ReasoningDisplayPolicy, string> = {
   "provider-visible": "显示推理",
 };
 
-/** Render effort and presentation controls behind one stable Composer entry. */
+/** Offer a reset for pool requests, independent of how reasoning is displayed. */
 export function ReasoningSettings({
   effort,
+  allowAutomatic = false,
   supportedEfforts,
   supportsDisable,
   displayPolicy,
@@ -54,7 +57,8 @@ export function ReasoningSettings({
 }: ReasoningSettingsProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [isOpen, setIsOpen] = useState(false);
-  const effortOptions: ModelReasoningSelection[] = [
+  const effortOptions: ComposerReasoningSelection[] = [
+    ...(allowAutomatic ? (["auto"] as const) : []),
     ...supportedEfforts,
     ...(supportsDisable ? (["disabled"] as const) : []),
   ];
@@ -88,7 +92,7 @@ export function ReasoningSettings({
         <section aria-labelledby="reasoning-effort-heading">
           <div className="reasoning-settings-heading">
             <strong id="reasoning-effort-heading">思考程度</strong>
-            <small>按模型能力提供</small>
+            <small>{allowAutomatic ? "自动时跟随实际模型" : "按模型能力提供"}</small>
           </div>
           <div className="reasoning-option-list" role="listbox" aria-label="思考程度">
             {effortOptions.map((option) => (

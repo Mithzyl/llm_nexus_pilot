@@ -1,8 +1,9 @@
 import type {
+  ComposerReasoningSelection,
   ModelReasoningCapabilities,
-  ModelReasoningSelection,
   ModelReasoningPolicy,
   ReasoningConfiguration,
+  ReasoningOptions,
 } from "./types";
 
 export type ReasoningDisplayPolicy = "hidden" | "summary-only" | "provider-visible";
@@ -18,11 +19,12 @@ const DISPLAY_POLICIES_BY_PRESENTATION: Record<
   none: [],
 };
 
-/** Omit controls for provider-default profiles; otherwise serialize the Composer choice. */
+/** Automatic routing leaves resolution to the actual target. An explicit medium is a constraint. */
 export function createReasoningConfiguration(
-  selection: ModelReasoningSelection,
-  policy?: ModelReasoningPolicy,
+  selection: ComposerReasoningSelection,
+  policy?: ModelReasoningPolicy | ReasoningOptions,
 ): ReasoningConfiguration | undefined {
+  if (selection === "auto") return undefined;
   if (policy && policy.supported_efforts.length === 0 && !policy.supports_disable) {
     return undefined;
   }

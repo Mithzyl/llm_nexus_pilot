@@ -1,0 +1,423 @@
+{
+  "date": "2026-12-26",
+  "result": "passed",
+  "baseline_commit": "b8bb001",
+  "tested_changes": "Nexus working tree: terminal session restore and routed reasoning selection",
+  "earlier_record": "model-pool-worker-browser-20261226.json",
+  "scope": {
+    "local": true,
+    "browser": "Chrome via Playwright CLI; real Next.js proxy, API, separate Worker, MySQL 8.4 and MinIO",
+    "processes": "nexus-p03-6f976a9a0d API 99448 WORKER 99449 WEB 99450",
+    "model_pool": "local-p03",
+    "real_model_calls": 0,
+    "transports": [
+      "opencode at 127.0.0.1:18039",
+      "deepseek at 127.0.0.1:18040"
+    ],
+    "worker_review_policy": "never",
+    "messages": "synthetic",
+    "stopped": true
+  },
+  "checks": {
+    "reload": [
+      {
+        "marker": "AFTER",
+        "path_before_and_after_reload": "/c/b15d2edf-8460-49f7-a804-945cc35d4d1b",
+        "status_after_reload": "运行失败",
+        "additional_http_requests": 0,
+        "additional_attempts": 0,
+        "additional_tool_rows": 0
+      },
+      {
+        "marker": "UNKNOWN",
+        "path_before_and_after_reload": "/c/5ca46df3-6175-4eee-8984-4cf6c1fd0f16",
+        "status_after_reload": "运行失败",
+        "additional_http_requests": 0,
+        "additional_attempts": 0,
+        "additional_tool_rows": 0
+      }
+    ],
+    "implicit_selection": "While the primary request was pending, reload showed auto despite previewing the backup. After release the next Agent used the available primary, no user effort or provider controls.",
+    "explicit_selection": "Continuing the failed conversation succeeded with explicit medium on the backup, mapped to high. Selecting auto again cleared the constraint. Explicit off sent disabled without effort.",
+    "default_after_switch": "A pre-generation 429 switched only once. The backup independently resolved model_default medium to high. Completing in the background did not replace a new blank chat; reopening the original session restored its answer.",
+    "catalog_while_busy": [
+      {
+        "model": "mock-backup",
+        "preview": true,
+        "efforts": [
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "pool": {
+          "supported_efforts": [
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "supports_disable": true
+        }
+      },
+      {
+        "model": "mock-primary",
+        "preview": false,
+        "efforts": [],
+        "pool": null
+      }
+    ],
+    "catalog_after_release": [
+      {
+        "model": "mock-backup",
+        "preview": false,
+        "efforts": [
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "pool": null
+      },
+      {
+        "model": "mock-primary",
+        "preview": true,
+        "efforts": [],
+        "pool": {
+          "supported_efforts": [
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "supports_disable": true
+        }
+      }
+    ]
+  },
+  "totals": {
+    "runs": 6,
+    "completed": 4,
+    "expected_failures": 2,
+    "provider_http_requests": 9,
+    "attempts": 9,
+    "tool_executions": 2,
+    "accepted_generations": 6,
+    "confirmed_synthetic_tokens": 720,
+    "unconfirmed_attempts": 1,
+    "notes": "Two 429 rejections reported no usage. The 503 remained unconfirmed. No external bills were tested."
+  },
+  "runs": [
+    {
+      "marker": "QUICK",
+      "mode": "quick",
+      "run_id": "e27bb4b8-1122-4844-b3e2-d62fa9fb4951",
+      "session_id": "7f2988e9-8963-458d-ae2b-d22554e775df",
+      "quick_execution_id": "3f9652a5-9751-4b5a-8f3e-ef38e10413f3",
+      "status": "COMPLETED",
+      "requested_reasoning": null,
+      "target": "opencode/mock-primary",
+      "selected": [
+        "opencode/mock-primary"
+      ],
+      "tool_count": 0,
+      "assistant_messages": 1,
+      "attempts_unordered": [
+        {
+          "attempt_id": "81f937a4-c585-44a4-8312-298f46885c57",
+          "model": "mock-primary",
+          "status": "COMPLETED",
+          "input_tokens": 100,
+          "output_tokens": 20,
+          "reasoning_enabled": null,
+          "reasoning_source": null,
+          "reasoning_effort": null
+        }
+      ],
+      "wire_in_order": [
+        {
+          "provider": "opencode",
+          "http": 200,
+          "thinking": null,
+          "reasoning_effort": null,
+          "has_reasoning_controls": false,
+          "issued_tool": false,
+          "tool_result_received": false
+        }
+      ]
+    },
+    {
+      "marker": "AFTER",
+      "mode": "agent",
+      "run_id": "ca3cec08-3c1f-431e-a6a9-0a27b72a9163",
+      "session_id": "b15d2edf-8460-49f7-a804-945cc35d4d1b",
+      "workflow_id": "38d6363e-4cda-4ff7-9bc7-5b8f81bc08ae",
+      "status": "FAILED",
+      "requested_reasoning": null,
+      "target": "opencode/mock-primary",
+      "selected": [
+        "opencode/mock-primary"
+      ],
+      "tool_count": 1,
+      "assistant_messages": 0,
+      "attempts_unordered": [
+        {
+          "attempt_id": "5cd007df-6f6c-420a-9e9e-144d66573c26",
+          "model": "mock-primary",
+          "status": "FAILED",
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "reasoning_enabled": null,
+          "reasoning_source": null,
+          "reasoning_effort": null
+        },
+        {
+          "attempt_id": "e66409bd-8b2b-4f5e-9392-27ee98a08ed1",
+          "model": "mock-primary",
+          "status": "COMPLETED",
+          "input_tokens": 100,
+          "output_tokens": 20,
+          "reasoning_enabled": null,
+          "reasoning_source": null,
+          "reasoning_effort": null
+        }
+      ],
+      "wire_in_order": [
+        {
+          "provider": "opencode",
+          "http": 200,
+          "thinking": null,
+          "reasoning_effort": null,
+          "has_reasoning_controls": false,
+          "issued_tool": true,
+          "tool_result_received": false
+        },
+        {
+          "provider": "opencode",
+          "http": 429,
+          "thinking": null,
+          "reasoning_effort": null,
+          "has_reasoning_controls": false,
+          "issued_tool": false,
+          "tool_result_received": true
+        }
+      ]
+    },
+    {
+      "marker": "MEDIUM",
+      "mode": "quick",
+      "run_id": "f0fabee2-6d4c-41db-a1c2-d4ad90e81e95",
+      "session_id": "b15d2edf-8460-49f7-a804-945cc35d4d1b",
+      "quick_execution_id": "9a3fb0cc-2746-4193-9532-af167488e517",
+      "status": "COMPLETED",
+      "requested_reasoning": "medium",
+      "target": "deepseek/mock-backup",
+      "selected": [
+        "deepseek/mock-backup"
+      ],
+      "excluded": {
+        "opencode/mock-primary": [
+          "reasoning_effort_unsupported"
+        ]
+      },
+      "tool_count": 0,
+      "assistant_messages": 1,
+      "attempts_unordered": [
+        {
+          "attempt_id": "6c7ab70c-ccc3-4d9d-b57f-f89cfa713c09",
+          "model": "mock-backup",
+          "status": "COMPLETED",
+          "input_tokens": 100,
+          "output_tokens": 20,
+          "reasoning_enabled": 1,
+          "reasoning_source": "request",
+          "reasoning_effort": "medium"
+        }
+      ],
+      "wire_in_order": [
+        {
+          "provider": "deepseek",
+          "http": 200,
+          "thinking": "enabled",
+          "reasoning_effort": "high",
+          "has_reasoning_controls": true,
+          "issued_tool": false,
+          "tool_result_received": false
+        }
+      ]
+    },
+    {
+      "marker": "UNKNOWN",
+      "mode": "quick",
+      "run_id": "99c54be6-63e0-4d85-8283-579507c42d3a",
+      "session_id": "5ca46df3-6175-4eee-8984-4cf6c1fd0f16",
+      "quick_execution_id": "4b85171e-3717-45b5-9e59-07c5c8b2a4e4",
+      "status": "FAILED",
+      "requested_reasoning": null,
+      "target": "opencode/mock-primary",
+      "selected": [
+        "opencode/mock-primary"
+      ],
+      "tool_count": 0,
+      "assistant_messages": 0,
+      "attempts_unordered": [
+        {
+          "attempt_id": "ee6c2c8d-dcd8-4afc-8395-f835b7362e88",
+          "model": "mock-primary",
+          "status": "FAILED",
+          "input_tokens": null,
+          "output_tokens": null,
+          "reasoning_enabled": null,
+          "reasoning_source": null,
+          "reasoning_effort": null
+        }
+      ],
+      "wire_in_order": [
+        {
+          "provider": "opencode",
+          "http": 503,
+          "thinking": null,
+          "reasoning_effort": null,
+          "has_reasoning_controls": false,
+          "issued_tool": false,
+          "tool_result_received": false
+        }
+      ]
+    },
+    {
+      "marker": "AGENT",
+      "mode": "agent",
+      "run_id": "aca6da3e-61c0-470b-a759-d95fe7dcbc63",
+      "session_id": "84aef4a2-9830-4400-bfd1-c23ad130ac07",
+      "workflow_id": "b25c714d-13d7-4e3c-8b9d-6e8a9f874212",
+      "status": "COMPLETED",
+      "requested_reasoning": null,
+      "target": "deepseek/mock-backup",
+      "selected": [
+        "opencode/mock-primary",
+        "deepseek/mock-backup"
+      ],
+      "tool_count": 1,
+      "assistant_messages": 1,
+      "attempts_unordered": [
+        {
+          "attempt_id": "1645491b-04eb-4c18-8b03-61e5422f2271",
+          "model": "mock-backup",
+          "status": "COMPLETED",
+          "input_tokens": 100,
+          "output_tokens": 20,
+          "reasoning_enabled": 1,
+          "reasoning_source": "model_default",
+          "reasoning_effort": "medium"
+        },
+        {
+          "attempt_id": "16eda3b9-e788-46c7-b988-3e3f55dc96d9",
+          "model": "mock-primary",
+          "status": "FAILED",
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "reasoning_enabled": null,
+          "reasoning_source": null,
+          "reasoning_effort": null
+        },
+        {
+          "attempt_id": "c4ac1276-4a50-4f00-9b79-badf6420dbc3",
+          "model": "mock-backup",
+          "status": "COMPLETED",
+          "input_tokens": 100,
+          "output_tokens": 20,
+          "reasoning_enabled": 1,
+          "reasoning_source": "model_default",
+          "reasoning_effort": "medium"
+        }
+      ],
+      "wire_in_order": [
+        {
+          "provider": "opencode",
+          "http": 429,
+          "thinking": null,
+          "reasoning_effort": null,
+          "has_reasoning_controls": false,
+          "issued_tool": false,
+          "tool_result_received": false
+        },
+        {
+          "provider": "deepseek",
+          "http": 200,
+          "thinking": "enabled",
+          "reasoning_effort": "high",
+          "has_reasoning_controls": true,
+          "issued_tool": true,
+          "tool_result_received": false
+        },
+        {
+          "provider": "deepseek",
+          "http": 200,
+          "thinking": "enabled",
+          "reasoning_effort": "high",
+          "has_reasoning_controls": true,
+          "issued_tool": false,
+          "tool_result_received": true
+        }
+      ]
+    },
+    {
+      "marker": "OFF",
+      "mode": "agent",
+      "run_id": "02268383-abfb-4947-bd33-cb6ec295480d",
+      "session_id": "84aef4a2-9830-4400-bfd1-c23ad130ac07",
+      "workflow_id": "504160ba-a88a-463a-af33-2c3483cb7c37",
+      "status": "COMPLETED",
+      "requested_reasoning": "disabled",
+      "target": "deepseek/mock-backup",
+      "selected": [
+        "deepseek/mock-backup"
+      ],
+      "excluded": {
+        "opencode/mock-primary": [
+          "reasoning_disable_unsupported"
+        ]
+      },
+      "tool_count": 0,
+      "assistant_messages": 1,
+      "attempts_unordered": [
+        {
+          "attempt_id": "3c9da340-6bc4-4384-a3cd-c2b42e28e46d",
+          "model": "mock-backup",
+          "status": "COMPLETED",
+          "input_tokens": 100,
+          "output_tokens": 20,
+          "reasoning_enabled": 0,
+          "reasoning_source": "request",
+          "reasoning_effort": null
+        }
+      ],
+      "wire_in_order": [
+        {
+          "provider": "deepseek",
+          "http": 200,
+          "thinking": "disabled",
+          "reasoning_effort": null,
+          "has_reasoning_controls": true,
+          "issued_tool": false,
+          "tool_result_received": false
+        }
+      ]
+    }
+  ],
+  "local_only_screenshots": [
+    "output/playwright/pool-recovery-PyCieHSS/automatic-option.png",
+    "output/playwright/pool-recovery-PyCieHSS/first-agent-failure-reload.png",
+    "output/playwright/pool-recovery-PyCieHSS/continued-explicit-medium.png",
+    "output/playwright/pool-recovery-PyCieHSS/first-quick-failure-reload.png",
+    "output/playwright/pool-recovery-PyCieHSS/automatic-failover-answer.png"
+  ]
+}

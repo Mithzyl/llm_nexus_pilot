@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 
 from fastapi import HTTPException
+from nexuspilot_models.contracts import ReasoningEffort
 from nexuspilot_models.errors import ModelProviderError
 from sqlalchemy import select, tuple_, update
 
@@ -18,7 +19,7 @@ from nexuspilot_api.features.identity.models.platform_access import (
 from nexuspilot_api.models import AttemptStatus, LlmModelAttempt, LlmModelPool, LlmRunModelRoute
 from nexuspilot_api.models.base import utc_now
 from nexuspilot_api.schemas.model_pools import PoolRequirements
-from nexuspilot_api.schemas.prompt_catalog import ModelDirectoryEntryRead
+from nexuspilot_api.schemas.prompt_catalog import ModelDirectoryEntryRead, PoolReasoningOptions
 from nexuspilot_api.services.default_model import DEFAULT_MODEL, model_directory, model_name
 from nexuspilot_api.services.model_pool_health import recent_model_health
 from nexuspilot_api.services.model_pool_service import _blocked_reasons, _load_pool, _member_inputs
@@ -74,11 +75,24 @@ def unavailable() -> ModelProviderError:
 
 @dataclass
 class RouteChoice:
-    """Hold the selected catalog entry and a bounded, content-free decision record."""
+    """Keep the filtered candidates in priority order alongside the content-free audit record."""
 
     pool: LlmModelPool
-    entry: ModelDirectoryEntryRead
+    eligible: list[ModelDirectoryEntryRead]
     decision: dict
+
+    @property
+    def entry(self) -> ModelDirectoryEntryRead:
+        """The first eligible entry is the default, not the only possible explicit effort."""
+        return self.eligible[0]
+
+    def reasoning_options(self) -> PoolReasoningOptions:
+        """Summarize this preview only. Admission rechecks the user's requested effort."""
+        efforts = {effort for item in self.eligible for effort in item.reasoning_supported_efforts}
+        return PoolReasoningOptions(
+            supported_efforts=[level for level in ReasoningEffort if level in efforts],
+            supports_disable=any(item.reasoning_supports_disable for item in self.eligible),
+        )
 
 
 async def run_model_allowlist(db, run_id: str, *, replacing: str | None = None):
@@ -203,7 +217,7 @@ async def choose_member(
         "eligible": [model_name(item) for item in eligible],
         "excluded": excluded,
     }
-    return RouteChoice(pool, eligible[0], decision)
+    return RouteChoice(pool, eligible, decision)
 
 
 def bind_pool_route(db, run_id: str, choice: RouteChoice, needs: RouteNeeds, entry_point: str):

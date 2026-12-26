@@ -125,7 +125,13 @@
   只允许一个实际在途调用尝试恢复；成功后按原优先级重新参与，失败重新冷却。管理员可先停用成员进行维护，
   恢复后重新启用；启停不伪造成功信号。已获准的显式调用成功也可提供恢复依据。
 - `GET /api/v1/models` 的 `pool_routing` 与 `is_default` 只描述当前模式和预览，不承诺具体目标。
-  最终按 Run 路由记录及 `llm_attempts` 核对；重放事件、查询或恢复已完成提交不重新选择。
+  池预览项的 `pool_reasoning` 仅汇总本次筛选后可选成员的统一等级并集 `supported_efforts` 和
+  是否至少一个成员允许关闭 `supports_disable`，不包含原生映射。其他项为 null；各模型原有字段仍只描述自身。
+  预览不占名额。实际发送按任务、权限和容量重新筛选，重放或恢复已受理提交不改选。
+- **“自动”不是第七种等级。** 省略 `reasoning` 时路由不约束思考程度，选定后由实际模型的版本化策略
+  解析。允许故障转移时，备用模型用自己的策略重新解析。用户主动指定统一等级或关闭思考才限制候选；
+  没有合格目标时拒绝，不以自动、其他等级或另一个显式模型代替。用路由表的
+  `requirements_json.reasoning` 与 `llm_attempts` 的来源、等级、映射版本核对。
 
 ### 哪些失败能改选
 
@@ -148,7 +154,8 @@
 主、备各一个名额，Worker 占用主模型时 API 选备用，两个名额都满时第三次请求返回 503，未新增 Run 或调用。
 首次明确 429 时原 Agent 只改选一次，工具执行后出现 429 则停止；上游 503 不重发，保留未确认用量。
 模拟端 14 次请求对应 14 条调用记录，三个 Agent 工作流各执行一次只读工具。未验证真实供应商账单。
-快速回复与 Agent 在途刷新可恢复，首轮失败直接刷新和预览思考等级仍有[前端限制](../frontend/phase-4-web-ui-plan.md#模型池浏览器验收)。
+快速回复与 Agent 在途刷新可恢复。首次验收发现的首轮失败与思考等级问题已另行
+[修复并复验](../frontend/phase-4-web-ui-plan.md#模型池浏览器验收)，不改写首次记录。
 
 ## 标准 AI 接口
 
@@ -2293,7 +2300,7 @@ internal_error
 
 状态：已完成。`ModelReasoningCapabilities`继续只描述推理内容如何展示、流式传输、续接和计量；用户可见的思考控制策略已经记录在稳定模型实体`llm_models`。Model Catalog和Provider适配器继续保存、验证供应商能力事实；`llm_models`保存平台实际向用户开放的等级、默认值和显式映射，两者职责不互相替代。
 
-迁移`20260828_0017`已为`llm_models`增加`reasoning_supported_efforts_json`、`reasoning_supports_disable`、`reasoning_default_enabled`、`reasoning_default_effort`、`reasoning_effort_mapping_json`和`reasoning_profile_version`，并为`llm_attempts`增加对应的最终解析证据字段。所有可提交模型的产品默认必须解析为`reasoning.enabled=true`、`reasoning.effort=medium`；缺少原生`medium`时，只能使用该模型记录中经过验证、带版本的显式映射。无法解析`medium`的模型由`GET /models`报告为`reasoning_profile_invalid`。
+迁移`20260828_0017`已为`llm_models`增加`reasoning_supported_efforts_json`、`reasoning_supports_disable`、`reasoning_default_enabled`、`reasoning_default_effort`、`reasoning_effort_mapping_json`和`reasoning_profile_version`，并为`llm_attempts`增加对应的最终解析证据字段。支持显式控制的模型默认启用 `medium`，按模型版本映射到原生值；映射缺失或无效则不可选。OpenCode、Strata 和通用 OpenAI 兼容网关允许经过校验的空策略（无等级、无映射、不可关闭），此时不下发思考参数，不能声称实际上游使用了中等或已关闭。
 
 - 统一程度枚举扩展为 `minimal | low | medium | high | xhigh | max`。`none` 不作为 effort，而由 `enabled=false` 表示，继续保持“是否启用”和“启用后强度”两个正交字段。
 - OpenAI Responses把映射结果写入`reasoning.effort`，显式关闭写为`none`；DeepSeek写入`thinking.type`和`reasoning_effort`；Anthropic写入`thinking.type=adaptive`与`output_config.effort`；Gemini按模型记录写入`thinkingConfig.thinkingLevel`或数值`thinkingBudget`。

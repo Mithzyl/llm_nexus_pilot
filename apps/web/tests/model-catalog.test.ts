@@ -133,6 +133,17 @@ test("builds selectable provider options only from stable available model record
 
   // Platform choice outranks catalog order, but never an explicit, available user preference.
   const preferred = { provider: baseEntry.provider, model: baseEntry.model_identifier };
+  // Pool options must not turn a provider-default gateway into a manually adjustable model.
+  const poolOptions = {supported_efforts: ["medium", "xhigh"] as const, supports_disable: true};
+  const routed = modelDirectoryToProviderCatalog([{
+    ...baseEntry, is_default: true, pool_routing: true, pool_reasoning: poolOptions,
+    reasoning_supported_efforts: [], reasoning_supports_disable: false,
+  }]);
+  assert.deepEqual(routed.pool_reasoning, poolOptions);
+  assert.deepEqual(
+    routed.reasoning_policies_by_provider_model?.deepseek?.["deepseek-v4-flash"].supported_efforts,
+    [],
+  );
   const platform = { ...baseEntry, model_identifier: "another-model", is_default: true };
   const ordered = modelDirectoryToProviderCatalog([{ ...baseEntry, is_default: false }, platform]);
   assert.deepEqual(resolveInitialModelSelection(ordered), {
@@ -163,6 +174,17 @@ test("builds selectable provider options only from stable available model record
       },
     },
   });
+});
+
+/** A pinned model's effort must not leak back into an automatic session, even for the same preview. */
+test("returning to the pool clears overrides; leaving it uses the fixed model's own policy", () => {
+  const policy = {
+    supported_efforts: ["medium", "high"] as const, supports_disable: true,
+    default_enabled: true, default_effort: "medium" as const, profile_version: "fixed",
+  };
+  assert.equal(resolveModelReasoningSelection(policy, "high", true), "auto");
+  assert.equal(resolveModelReasoningSelection(policy, "disabled", true), "auto");
+  assert.equal(resolveModelReasoningSelection(policy, "auto", false), "medium");
 });
 
 test("uses the registered model default when the previous reasoning choice is unsupported", () => {

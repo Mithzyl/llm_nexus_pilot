@@ -342,11 +342,19 @@ ModelUnavailableReason = Literal[
 ]
 
 
+class PoolReasoningOptions(ApiModel):
+    """Portable choices available on at least one eligible target, never provider settings."""
+
+    supported_efforts: list[ReasoningEffort]
+    supports_disable: bool
+
+
 class ModelDirectoryEntryRead(ApiModel):
     """Expose one stable model with current Registry and capability availability evidence."""
 
     is_default: bool = False
     pool_routing: bool = False
+    pool_reasoning: PoolReasoningOptions | None = None
     model_id: str
     provider: ProviderName
     model_identifier: str

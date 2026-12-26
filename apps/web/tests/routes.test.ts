@@ -3,12 +3,33 @@ import test from "node:test";
 
 import {
   conversationPath,
+  isPersistedSubmissionTerminal,
   resolveWorkspaceRoute,
   resolveWorkspacePath,
   runPath,
   terminalConversationNavigationTarget,
   workspaceRouteKey,
 } from "../lib/routes";
+
+/** A failed first Agent turn has a durable workflow even with no assistant message. */
+test("restores only terminal facts belonging to the submitted turn and visible session", () => {
+  const submitted = {run_id: "run-1", session_id: "session-1"};
+  const workflow = {run_id: submitted.run_id, workflow_execution_id: "workflow-1"};
+  for (const status of ["failed", "cancelled", "outcome_unknown", "completed"] as const) {
+    const ready = isPersistedSubmissionTerminal(submitted, {...workflow, status});
+    assert.equal(terminalConversationNavigationTarget({kind: "home"}, "session-1", ready),
+      "/c/session-1");
+  }
+  for (const status of ["running", "waiting_for_input", "pending"] as const) {
+    assert.equal(isPersistedSubmissionTerminal(submitted, {...workflow, status}), false);
+  }
+  assert.equal(isPersistedSubmissionTerminal(submitted, {...submitted, status: "failed"}), true);
+  assert.equal(isPersistedSubmissionTerminal(submitted, {...submitted, status: "cancel_requested"}), false);
+  assert.equal(isPersistedSubmissionTerminal(submitted, {...workflow, run_id: "other", status: "failed"}), false);
+  assert.equal(isPersistedSubmissionTerminal(submitted, {...submitted, session_id: "other", status: "failed"}), false);
+  assert.equal(terminalConversationNavigationTarget({kind: "conversation", sessionId: "other"},
+    "session-1", true), null);
+});
 
 // Native history updates change the pathname, not the original dynamic route params.
 test("resolves conversation switches and home from the current pathname", () => {
