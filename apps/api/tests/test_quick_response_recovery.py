@@ -12,11 +12,11 @@ from nexuspilot_api.models.quick_response import QuickResponseExecution
 from nexuspilot_api.services.quick_response_ownership import claim_response, verify_response_claim
 
 
-@pytest.mark.parametrize("boundary", ["tool", "final", "unknown_model"])
+@pytest.mark.parametrize("boundary", ["tool", "final", "unknown_model", "changed_tools"])
 async def test_quick_crash_reuses_completed_calls(
     client, test_database_session_factory, monkeypatch, boundary
 ):
-    """Resume committed tool/model boundaries without repeating any completed provider call."""
+    """Reuse completed boundaries and release abandoned calls without paying for a replay."""
     import json
 
     from conftest import fake_price_catalog
@@ -25,7 +25,7 @@ async def test_quick_crash_reuses_completed_calls(
     from test_conversation_file_context import prepare_conversation_file
     from test_response_file_tools import QuickFileProvider
 
-    from nexuspilot_api.models import LlmMessage, LlmModelAttempt, LlmModelToolCall
+    from nexuspilot_api.models import AttemptStatus, LlmMessage, LlmModelAttempt, LlmModelToolCall
     from nexuspilot_api.schemas.responses import ResponsesRequest
     from nexuspilot_api.services.agent_file_tool_service import AgentFileToolService
     from nexuspilot_api.services.quick_response_submission import accept_quick_response
@@ -36,7 +36,7 @@ async def test_quick_crash_reuses_completed_calls(
 
     owner, _, _, turn = await prepare_conversation_file(client)
     provider = QuickFileProvider()
-    if boundary == "unknown_model":
+    if boundary in {"unknown_model", "changed_tools"}:
 
         async def lose_provider_response(request):
             """Leave a dispatched attempt without a committed provider result."""
@@ -95,6 +95,14 @@ async def test_quick_crash_reuses_completed_calls(
         await execute_quick_response(
             test_database_session_factory, storage, registry, fake_price_catalog(), identity
         )
+    if boundary == "changed_tools":
+        async def no_tools(*args):
+            """A change in tool availability must not switch to a fresh model request key."""
+            return False
+
+        monkeypatch.setattr(
+            "nexuspilot_api.services.response_run_lifecycle.has_automatic_file_tools", no_tools
+        )
     async with test_database_session_factory() as db:
         await db.execute(
             update(QuickResponseExecution)
@@ -107,10 +115,16 @@ async def test_quick_crash_reuses_completed_calls(
     )
     async with test_database_session_factory() as db:
         record = await db.get(QuickResponseExecution, identity)
-        if boundary == "unknown_model":
+        if boundary in {"unknown_model", "changed_tools"}:
             assert record.status == "outcome_unknown"
             assert record.assistant_message_id is None
             assert len(provider.requests) == 1
+            saved = (await db.scalars(select(LlmModelAttempt).where(
+                LlmModelAttempt.run_id == turn["run"]["run_id"]
+            ))).one()
+            assert saved.status == AttemptStatus.OUTCOME_UNKNOWN
+            assert saved.completed_at and saved.error_code == "provider_outcome_unknown"
+            assert saved.input_tokens is saved.output_tokens is saved.estimated_cost is None
             return
         assert record.status == "completed"
         assert record.assistant_message_id

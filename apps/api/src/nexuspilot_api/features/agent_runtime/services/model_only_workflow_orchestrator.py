@@ -1167,9 +1167,12 @@ class ModelOnlyWorkflowOrchestrator:
         workflow_execution_id: str,
         prepared: PreparedWorkerExecution,
     ) -> tuple[AgentWorkerModelOutput, ResponsesResult]:
-        """Execute one Worker Provider call with a database session not shared by siblings."""
+        """Give each sibling its own session but fence its writes with the parent's lease."""
 
         async with self.db_session_factory() as worker_session:
+            for key in ("workflow_execution_claim", "inline_execution_claim"):
+                if key in self.db_session.info:
+                    worker_session.info[key] = self.db_session.info[key]
             workflow = await worker_session.get(
                 LlmAgentWorkflowExecution,
                 workflow_execution_id,

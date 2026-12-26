@@ -508,7 +508,7 @@ class WorkflowExecutionStateService:
         *,
         cancelled: bool = False,
     ) -> None:
-        """Persist a terminal failed, cancelled, or outcome-unknown node."""
+        """Persist a failed, cancelled, or unknown node, including delayed recovery."""
 
         if node.status in {
             AgentWorkflowNodeStatus.COMPLETED,
@@ -530,9 +530,12 @@ class WorkflowExecutionStateService:
         node.evidence_json = evidence.model_dump(mode="json")
         node.usage_json = usage.model_dump(mode="json")
         node.completed_at = now
-        node.duration_ms = max(
+        elapsed_ms = max(
             0, int((_as_utc(now) - _as_utc(node.started_at)).total_seconds() * 1_000)
         )
+        # Recovery can occur months later. Keep both timestamps; the result reader
+        # can derive wall time when it exceeds the nullable signed INT column.
+        node.duration_ms = elapsed_ms if elapsed_ms <= 2_147_483_647 else None
         status_label = (
             "Node cancelled"
             if cancelled
@@ -747,7 +750,7 @@ class WorkflowExecutionStateService:
         *,
         cancelled: bool,
     ) -> None:
-        """Finalize unfinished Tasks, Agent Runs, and Turns owned by one workflow."""
+        """Close both node-owned tasks and tasks with a separate Agent Run on failure/stop."""
 
         agent_runs = list(
             (
@@ -761,6 +764,20 @@ class WorkflowExecutionStateService:
         now = utc_now()
         task_terminal_status = TaskStatus.CANCELLED if cancelled else TaskStatus.FAILED
         agent_terminal_status = AgentRunStatus.CANCELLED if cancelled else AgentRunStatus.FAILED
+        # The general controller and reviewer have a node/task but no LlmAgentRun.
+        node_tasks = select(LlmAgentWorkflowNodeExecution.task_id).where(
+            LlmAgentWorkflowNodeExecution.workflow_execution_id == workflow.workflow_execution_id,
+            LlmAgentWorkflowNodeExecution.run_id == workflow.run_id,
+        )
+        await self.db_session.execute(
+            update(LlmTask)
+            .where(
+                LlmTask.run_id == workflow.run_id,
+                LlmTask.task_id.in_(node_tasks),
+                LlmTask.status.not_in(_TERMINAL_TASK_STATUSES),
+            )
+            .values(status=task_terminal_status, completed_at=now)
+        )
         for agent_run in agent_runs:
             if agent_run.status not in _TERMINAL_AGENT_RUN_STATUSES:
                 agent_run.status = agent_terminal_status

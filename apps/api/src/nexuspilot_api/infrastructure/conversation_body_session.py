@@ -209,17 +209,18 @@ class ConversationBodySession(AsyncSession):
             self._body_writing = False
 
     async def commit(self):
-        """Fence Worker writes before committing SQL; retain object receipts on uncertainty."""
+        """Fence inline and Worker writes around the potentially slow object-store flush."""
         from nexuspilot_api.services.quick_response_ownership import verify_response_claim
 
         await verify_response_claim(self)
-        if self.info.get("workflow_execution_claim") is not None:
+        claim = self.info.get("workflow_execution_claim") or self.info.get("inline_execution_claim")
+        if claim is not None:
             from nexuspilot_api.features.agent_runtime.services.workflow_ownership import (
                 verify_execution_claim,
             )
             await verify_execution_claim(self)
         await self.flush()
-        if self.info.get("workflow_execution_claim") is not None:
+        if claim is not None:
             await verify_execution_claim(self)
         await verify_response_claim(self)
         await super().commit()

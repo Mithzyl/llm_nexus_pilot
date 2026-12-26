@@ -6,12 +6,13 @@ import uuid
 from nexuspilot_models.contracts import ProviderName, StreamEventType
 from sqlalchemy import func, select
 
-from nexuspilot_api.models import LlmRun, LlmRunModelRoute
+from nexuspilot_api.models import AttemptStatus, LlmModelAttempt, LlmRun, LlmRunModelRoute
 from nexuspilot_api.models.base import utc_now
 from nexuspilot_api.models.enums import RunStatus
 from nexuspilot_api.models.quick_response import QuickResponseEvent, QuickResponseExecution
 from nexuspilot_api.schemas.responses import ResponsesRequest
 from nexuspilot_api.schemas.sessions import MessageCreate
+from nexuspilot_api.services.model_attempt_recovery import quick_attempt_scope
 from nexuspilot_api.services.model_response_service import ModelInvocationService
 from nexuspilot_api.services.quick_response_ownership import claim_response, renew_response_claim
 from nexuspilot_api.services.quick_response_recovery import QuickResponseOutcomeUnknown
@@ -70,7 +71,7 @@ async def execute_quick_response(factory, storage, registry, prices, execution_i
 
 
 async def _execute_claim(factory, storage, registry, prices, claim):
-    """Rebuild completed model/tool boundaries; unknown outcomes never authorize redispatch.
+    """Check all unresolved rounds before reselecting tools or rebuilding completed calls.
 
     Follow a committed pre-generation replacement, never reselect from today's pool.
     The final reply and event are committed atomically with terminal Run state.
@@ -82,6 +83,16 @@ async def _execute_claim(factory, storage, registry, prices, claim):
         db.info["authorized_user_id"] = row.owner_user_id
         db.info["body_storage"] = storage
         try:
+            if claim.version > 1 and await db.scalar(
+                select(LlmModelAttempt.attempt_id).where(
+                    LlmModelAttempt.run_id == row.run_id,
+                    LlmModelAttempt.status.in_(
+                        [AttemptStatus.STARTED, AttemptStatus.OUTCOME_UNKNOWN]
+                    ),
+                    quick_attempt_scope(execution_id, row.request_key),
+                ).limit(1)
+            ):
+                raise QuickResponseOutcomeUnknown("Unresolved quick call; no redispatch")
             saved = await read_request(storage, row.request_uri)
             logical = saved.pop("_requested_model", None)
             payload = ResponsesRequest.model_validate(saved)

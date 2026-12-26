@@ -1,5 +1,6 @@
 """FastAPI application entry point and top-level composition boundary."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -47,6 +48,7 @@ from nexuspilot_api.infrastructure.provider_registry import (
     create_provider_registry,
 )
 from nexuspilot_api.routers.standard_ai import router as standard_ai_router
+from nexuspilot_api.services.model_attempt_recovery import monitor_interrupted_executions
 from nexuspilot_api.services.provider_endpoint_service import (
     load_enabled_provider_base_urls,
 )
@@ -79,11 +81,23 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await engine.dispose()
 
 
+@asynccontextmanager
+async def http_lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Run orphan reconciliation only in the API, not in shared CLI/Worker setup."""
+    async with lifespan(app):
+        monitor = asyncio.create_task(monitor_interrupted_executions(database_session_factory))
+        try:
+            yield
+        finally:
+            monitor.cancel()
+            await asyncio.gather(monitor, return_exceptions=True)
+
+
 app = FastAPI(
     title="NexusPilot LLM Platform API",
     version="0.8.0",
     description="Provider-neutral Responses API and durable NexusPilot execution records.",
-    lifespan=lifespan,
+    lifespan=http_lifespan,
 )
 app.include_router(authentication_router)
 app.include_router(personal_keys_router)

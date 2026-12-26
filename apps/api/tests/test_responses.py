@@ -875,6 +875,37 @@ async def test_response_rejects_model_name_longer_than_attempt_storage_column(
     assert detail["attempts"] == []
 
 
+@pytest.mark.parametrize("failure_frame", [False, True])
+async def test_unfinished_adapter_stream_releases_call_before_failure_event(client, failure_frame):
+    """An adapter EOF or failure frame must not leave a slot occupied or lose partial usage."""
+    from conftest import FakeProvider
+
+    class InterruptedProvider(FakeProvider):
+        """Emit a partial usage report and exit without a completed response."""
+
+        async def stream(self, request):
+            """Simulate both normal iteration exhaustion and an explicit failed event."""
+            yield StreamEvent(type=StreamEventType.USAGE, sequence=1, data={"input_tokens": 7})
+            if failure_frame:
+                yield StreamEvent(type=StreamEventType.FAILED, sequence=2)
+
+    registry = ProviderRegistry()
+    registry.register(ProviderName.OPENAI, InterruptedProvider(), allowed_models={"test-model"})
+    app.dependency_overrides[get_provider_registry] = lambda: registry
+    run = await create_test_run(client)
+    reply = await client.post("/api/v1/responses", json={
+        "run_id": run["run_id"], "provider": "openai", "model": "test-model",
+        "input": "Check streaming termination", "stream": True,
+    })
+    detail = (await client.get(f"/api/v1/runs/{run['run_id']}")).json()
+    [attempt] = detail["attempts"]
+    assert attempt["status"] == "failed"
+    assert attempt["completed_at"] and attempt["input_tokens"] == 7
+    assert attempt["output_tokens"] is None and attempt["estimated_cost"] is None
+    assert reply.text.count("event: response.failed") == 1
+    assert "event: response.completed" not in reply.text
+
+
 async def test_streaming_response_uses_stable_sse_events(client: httpx.AsyncClient) -> None:
     """Verify stream events carry attempt IDs and end with the public response envelope."""
 

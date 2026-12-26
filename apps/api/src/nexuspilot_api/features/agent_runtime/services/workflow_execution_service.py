@@ -28,6 +28,7 @@ from nexuspilot_api.features.agent_runtime.services.workflow_execution_state_ser
     EventSink,
     WorkflowExecutionStateService,
 )
+from nexuspilot_api.features.agent_runtime.services.workflow_ownership import inline_ownership
 from nexuspilot_api.features.agent_runtime.services.workflow_policy import hash_workflow_request
 from nexuspilot_api.features.agent_runtime.services.workflow_query_service import (
     get_workflow_result,
@@ -228,14 +229,15 @@ class AgentWorkflowExecutionService:
         workflow: LlmAgentWorkflowExecution,
         payload: AgentWorkflowCreate,
     ) -> AgentWorkflowResultRead:
-        """Choose the runner from the durable definition, not the caller's mutable request."""
+        """Use the durable definition and bind any synchronous inline runner to its lease."""
 
         orchestrator = self._create_workflow_orchestrator(
             self.db_session,
             workflow_name=workflow.workflow_name,
         )
         orchestrator.workflow_state.set_event_sink(self.workflow_state.event_sink)
-        await orchestrator.execute(workflow, payload)
+        async with inline_ownership(self.db_session, self.db_session_factory, workflow):
+            await orchestrator.execute(workflow, payload)
         return await get_workflow_result(
             self.db_session,
             workflow.workflow_execution_id,
@@ -248,7 +250,7 @@ class AgentWorkflowExecutionService:
         *,
         event_sink: EventSink,
     ) -> AgentWorkflowResultRead:
-        """Restore the saved principal before executing independently of the stream observer."""
+        """Bind the saved principal and execution lease independently of the HTTP observer."""
 
         async with self.db_session_factory() as db_session:
             workflow = await load_execution_workflow(db_session, workflow_execution_id)
@@ -257,7 +259,8 @@ class AgentWorkflowExecutionService:
                 workflow_name=workflow.workflow_name,
             )
             workflow_orchestrator.workflow_state.set_event_sink(event_sink)
-            await workflow_orchestrator.execute(workflow, payload)
+            async with inline_ownership(db_session, self.db_session_factory, workflow):
+                await workflow_orchestrator.execute(workflow, payload)
             return await get_workflow_result(db_session, workflow_execution_id)
 
     async def cancel_workflow_execution(

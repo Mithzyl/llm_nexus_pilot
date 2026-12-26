@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from nexuspilot_api.core.errors import ResourceConflictError
 from nexuspilot_api.models.quick_response import QuickResponseExecution as Execution
+from nexuspilot_api.services.model_attempt_recovery import close_interrupted_attempts
 
 
 @dataclass(frozen=True)
@@ -20,7 +21,7 @@ class ResponseClaim:
 
 
 async def claim_response(factory, execution_id, owner, lease_seconds=60):
-    """Claim queued or expired running work under a row lock, without deciding replay safety."""
+    """Fence a superseded consumer and release its unresolved slots, never replay them."""
     if not owner or len(owner) > 128 or not 5 <= lease_seconds <= 300:
         raise ValueError("Invalid response lease")
     async with factory() as db:
@@ -36,6 +37,10 @@ async def claim_response(factory, execution_id, owner, lease_seconds=60):
             tzinfo=None
         ):
             return None
+        if row.lease_expires_at is not None and row.lease_version > 0:
+            await close_interrupted_attempts(
+                db, row.run_id, execution_id, quick_request_key=row.request_key
+            )
         row.execution_owner = owner
         row.lease_version += 1
         row.lease_expires_at = now + timedelta(seconds=lease_seconds)

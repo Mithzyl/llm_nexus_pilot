@@ -683,7 +683,11 @@ class ModelInvocationService:
         pool_routed: bool = False,
         first_wait: float | None = None,
     ) -> AsyncIterator[StreamEvent]:
-        """Apply overall and idle deadlines, suppressing nested retries on pool requests."""
+        """Enforce stream deadlines and turn a failed frame or premature EOF into one error.
+
+        Raise inside the usage capture so the caller persists partial accounting and
+        releases the model slot before publishing the single public failure event.
+        """
 
         try:
             progress_context = (
@@ -693,14 +697,26 @@ class ModelInvocationService:
                 )
                 if attempt_id else nullcontext()
             )
-            async with watch_run_cancellation(self.db_session, run_id), asyncio.timeout(
-                timeout_seconds
-            ), progress_context:
-                async for event in bounded_provider_stream(
+            async with (
+                watch_run_cancellation(self.db_session, run_id),
+                asyncio.timeout(timeout_seconds),
+                progress_context,
+                aclosing(bounded_provider_stream(
                     provider.stream(request), self.settings.model_idle_timeout_seconds,
                     pool_routed=pool_routed, first_wait=first_wait,
-                ):
+                )) as events,
+            ):
+                async for event in events:
+                    if event.type == StreamEventType.FAILED:
+                        raise ModelProviderError(
+                            "provider_stream_failed", "Provider stream failed."
+                        )
                     yield event
+                    if event.type == StreamEventType.COMPLETED:
+                        return
+                raise ModelProviderError(
+                    "provider_stream_incomplete", "Provider stream did not complete."
+                )
         except TimeoutError as exc:
             raise ModelProviderError(
                 "timeout",

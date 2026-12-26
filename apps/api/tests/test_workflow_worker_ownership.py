@@ -65,7 +65,7 @@ async def test_queued_workflow_has_one_outbox_and_one_owner(
 async def test_worker_does_not_replay_unrestorable_execution(
     client, monkeypatch, test_database_session_factory, external_intent,
 ):
-    """A saved node without a restorable checkpoint never starts a replacement model call."""
+    """Takeover closes only the lost call and its node-owned task without redispatch."""
     from nexuspilot_api.features.agent_runtime.services.workflow_definition_registry import (
         DEFAULT_WORKFLOW_DEFINITION_REGISTRY,
     )
@@ -74,7 +74,14 @@ async def test_worker_does_not_replay_unrestorable_execution(
     )
     from nexuspilot_api.features.agent_runtime.services.workflow_ownership import claim_workflow
     from nexuspilot_api.features.agent_runtime.services.workflow_worker import execute_claim
-    from nexuspilot_api.models import AttemptStatus, LlmModelAttempt, LlmModelToolCall
+    from nexuspilot_api.models import (
+        AttemptStatus,
+        LlmAgentWorkflowNodeExecution,
+        LlmModelAttempt,
+        LlmModelToolCall,
+        LlmTask,
+        TaskStatus,
+    )
     monkeypatch.setattr(get_settings(), "workflow_execution_backend", "worker")
     run = await create_test_run(client)
     response = await client.post(f"/api/v1/runs/{run['run_id']}/agent-workflows",
@@ -86,11 +93,24 @@ async def test_worker_does_not_replay_unrestorable_execution(
         workflow = await db.get(LlmAgentWorkflowExecution, workflow_id)
         state = WorkflowExecutionStateService(db_session=db,
             workflow_definitions=DEFAULT_WORKFLOW_DEFINITION_REGISTRY)
-        await state.start_node(workflow, node_key="general_agent", node_type="model",
+        task_id = None
+        if external_intent == "model":
+            task = LlmTask(run_id=run["run_id"], task_type="general_agent", title="Agent",
+                           objective="Test", assigned_role="controller", status=TaskStatus.RUNNING)
+            db.add(task)
+            await db.flush()
+            task_id = task.task_id
+        node = await state.start_node(workflow, node_key="general_agent", node_type="model",
+            task_id=task_id,
             output_type="general_candidate", input_values={},
             status_label="Working", summary="Working")
         if external_intent != "none":
+            if external_intent == "model":
+                # A delayed reconciliation can span more than the SQL INT millisecond range.
+                node.started_at = utc_now() - timedelta(days=35)
             attempt = LlmModelAttempt(run_id=run["run_id"], provider="openai", model="test-model",
+                task_id=task_id, request_key=f"agent:{workflow_id}:{node.node_sequence}:round:1",
+                raw_response_uri="memory://test/stream-progress.json",
                 status=(AttemptStatus.STARTED if external_intent == "model"
                         else AttemptStatus.COMPLETED))
             db.add(attempt)
@@ -99,7 +119,11 @@ async def test_worker_does_not_replay_unrestorable_execution(
                 db.add(LlmModelToolCall(attempt_id=attempt.attempt_id, tool_name="run_python",
                     risk_level="code_execution", input_json={}, status="running"))
             await db.commit()
+    assert await claim_workflow(test_database_session_factory, workflow_id, "early") is None
     async with test_database_session_factory() as db:
+        if external_intent == "model":
+            active = await db.get(LlmModelAttempt, attempt.attempt_id)
+            assert active.status == AttemptStatus.STARTED
         workflow = await db.get(LlmAgentWorkflowExecution, workflow_id)
         workflow.execution_lease_expires_at = utc_now() - timedelta(seconds=1)
         await db.commit()
@@ -112,12 +136,26 @@ async def test_worker_does_not_replay_unrestorable_execution(
     assert result["status"] == ("failed" if external_intent == "none" else "outcome_unknown")
     assert result["error"]["error_code"] == "workflow_checkpoint_recovery_unavailable"
     assert not provider.requests
+    async with test_database_session_factory() as db:
+        if external_intent == "model":
+            saved = await db.get(LlmModelAttempt, attempt.attempt_id)
+            assert saved.status == AttemptStatus.OUTCOME_UNKNOWN
+            assert saved.completed_at and saved.error_code == "provider_outcome_unknown"
+            assert saved.raw_response_uri == "memory://test/stream-progress.json"
+            assert saved.input_tokens is saved.output_tokens is saved.estimated_cost is None
+            assert (await db.get(LlmTask, task_id)).status == TaskStatus.FAILED
+            stopped = await db.get(LlmAgentWorkflowNodeExecution, node.node_execution_id)
+            assert stopped.completed_at and stopped.duration_ms is None
+        elif external_intent == "tool":
+            completed = await db.get(LlmModelAttempt, attempt.attempt_id)
+            assert completed.status == AttemptStatus.COMPLETED
 
 
 async def test_worker_observes_explicit_cancel(client, monkeypatch, test_database_session_factory):
-    """A persisted cancel interrupts a running fixed Provider and cannot publish an answer."""
+    """A persisted cancel interrupts the fixture and closes the controller's standalone task."""
     from nexuspilot_api.features.agent_runtime.services.workflow_ownership import claim_workflow
     from nexuspilot_api.features.agent_runtime.services.workflow_worker import execute_claim
+    from nexuspilot_api.models import LlmTask, TaskStatus
     monkeypatch.setattr(get_settings(), "workflow_execution_backend", "worker")
     run = await create_test_run(client)
     response = await client.post(f"/api/v1/runs/{run['run_id']}/agent-workflows",
@@ -148,9 +186,69 @@ async def test_worker_observes_explicit_cancel(client, monkeypatch, test_databas
         result = (await client.get(f"/api/v1/agent-workflows/{workflow_id}/result")).json()
         assert result["status"] == "cancelled" and result["final_output"] is None
         assert len(provider.requests) == 1
+        async with test_database_session_factory() as db:
+            child = (await db.scalars(select(LlmTask).where(LlmTask.run_id == run["run_id"]))).one()
+            assert child.status == TaskStatus.CANCELLED and child.completed_at
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+async def test_inline_process_loss_releases_only_expired_attempt(
+    client, monkeypatch, test_database_session_factory, cancelled,
+):
+    """Reap only an expired inline slot without replay or overwriting explicit cancellation."""
+    from nexuspilot_api.core.dependencies import get_provider_registry
+    from nexuspilot_api.main import app
+    from nexuspilot_api.models import AttemptStatus, LlmModelAttempt
+    from nexuspilot_api.services.model_pool_routing import _active_counts
+
+    class ProcessLost(BaseException):
+        """Simulate an exit without a terminal transaction."""
+
+    provider = GeneralProvider()
+
+    async def disappear(request):
+        """Leave the model request durably started and the owning workflow unfinished."""
+        provider.requests.append(request)
+        raise ProcessLost()
+
+    monkeypatch.setattr(get_settings(), "workflow_execution_backend", "inline")
+    monkeypatch.setattr(provider, "generate", disappear)
+    app.dependency_overrides[get_provider_registry] = lambda: scripted_registry(provider)
+    run = await create_test_run(client)
+    endpoint = f"/api/v1/runs/{run['run_id']}/agent-workflows"
+    with pytest.raises(ProcessLost):
+        await client.post(endpoint, json=general_payload())
+    target = ("openai", "test-model")
+    async with test_database_session_factory() as db:
+        workflow = await db.scalar(select(LlmAgentWorkflowExecution).where(
+            LlmAgentWorkflowExecution.run_id == run["run_id"]))
+        assert workflow.execution_owner and workflow.execution_lease_expires_at
+        assert await _active_counts(db, [target]) == {target: 1}
+        workflow_id = workflow.workflow_execution_id
+    if cancelled:
+        response = await client.post(f"/api/v1/agent-workflows/{workflow_id}/cancel")
+        assert response.status_code == 200
+    from nexuspilot_api.services.model_attempt_recovery import (
+        reconcile_interrupted_executions,
+    )
+
+    assert await reconcile_interrupted_executions(test_database_session_factory) == 0
+    async with test_database_session_factory() as db:
+        workflow = await db.get(LlmAgentWorkflowExecution, workflow_id)
+        workflow.execution_lease_expires_at = utc_now() - timedelta(seconds=1)
+        await db.commit()
+    assert await reconcile_interrupted_executions(test_database_session_factory) == 1
+    assert await reconcile_interrupted_executions(test_database_session_factory) == 0
+    async with test_database_session_factory() as db:
+        assert await _active_counts(db, [target]) == {}
+        assert (await db.scalar(select(LlmModelAttempt.status))) == AttemptStatus.OUTCOME_UNKNOWN
+    replay = await client.post(endpoint, json=general_payload())
+    expected = "cancelled" if cancelled else "outcome_unknown"
+    assert replay.status_code == 200 and replay.json()["status"] == expected
+    assert len(provider.requests) == 1
 
 
 async def test_real_mysql_claim_race(client, monkeypatch, test_database_session_factory):

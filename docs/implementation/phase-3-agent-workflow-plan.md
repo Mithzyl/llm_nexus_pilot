@@ -1354,7 +1354,9 @@ trace_id
 ### 当前工作流状态转换
 
 ```text
-创建成功 → running
+创建成功 → pending（独立 Worker）或 running（内联执行）
+pending → running
+running → waiting_for_input → running（回复后清空原租约，等待 Worker 重新领取）
 running → completed | failed | cancelled | outcome_unknown
 ```
 
@@ -1365,10 +1367,14 @@ running → completed | failed | cancelled | outcome_unknown
 running → completed | failed | cancelled | outcome_unknown
 ```
 
-- `pending`、`waiting_for_input`、`skipped` 和 `blocked` 已在枚举中保留，但当前执行路径不会生成这些事实。
+- 排队、等待用户输入和恢复使用已保存的执行记录；等待用户期间不新建模型调用。
 - Provider 超时、网络/连接错误或无法确认的内部 Provider 错误会使当前节点和 Workflow 进入 `outcome_unknown`；父 Run 因现有 `RunStatus` 没有未知态，当前仍记为 `failed`。
-- POST SSE 的执行任务在响应生成器结束时会传播取消，并收敛已启动的 Node、Task、Agent Run 和 Agent Turn；独立 HTTP 取消接口可以在连接之外持久化取消终态并阻止后续节点。
-- API 重启后不会自动恢复运行中工作流；启动审计和显式恢复也尚未实现，因此遗留 `running` 事实是当前已知缺口，不能声称已经转成 `outcome_unknown`。
+- 关闭 SSE 只断开观察。显式停止、失败或失联收尾覆盖节点、关联的 Task、Agent Run 和 Agent Turn，
+  包括没有独立 Agent Run 的通用 Controller 与 Reviewer 任务。已完成的任务和已确认的用量不重写。
+- 独立 Worker 在租约到期后按检查点决定是否可恢复；新内联执行使用租约证明写入权限，不重跑失联节点。
+  仍未确认的模型调用按[中断处理规则](phase-10-rabbitmq-task-execution-plan.md#中断的模型调用与并发名额)收尾。
+  旧版无租约记录不能仅凭时间自动判死。收尾时间不等于上游实际返回时间；超出数据库毫秒整数范围的
+  节点保留起止时间，查询时计算墙钟间隔，不以此填写模型延迟。
 
 ### 目标态补充
 
