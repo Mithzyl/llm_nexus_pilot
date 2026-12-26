@@ -32,11 +32,13 @@ from nexuspilot_api.models import (
     LlmMessage,
     LlmModelAttempt,
     LlmModelToolCall,
+    LlmRunModelRoute,
     MessageRole,
 )
 from nexuspilot_api.models.base import utc_now
 from nexuspilot_api.schemas.context_builds import RuntimeContextSourceReferences
 from nexuspilot_api.schemas.responses import ResponsesRequest, ResponsesResult
+from nexuspilot_api.services.model_failover import AgentTargetChanged
 from nexuspilot_api.services.model_input_manifest import RuntimeSourceInput
 from nexuspilot_api.services.model_response_service import ModelInvocationService
 from nexuspilot_api.services.worker_evidence_service import EvidenceOutputError
@@ -88,10 +90,11 @@ class AgentModelNodeService:
         model_invocation_service: ModelInvocationService,
         workflow_state: AgentModelNodeStatePort,
     ) -> None:
-        """Bind the shared model gateway and the workflow state guard port."""
+        """Bind the gateway and retain only this execution's physical role bindings."""
 
         self.model_invocation_service = model_invocation_service
         self.workflow_state = workflow_state
+        self.execution_bindings: dict[str, AgentModelBinding] = {}
 
     async def call_typed_model(
         self,
@@ -391,11 +394,33 @@ class AgentModelNodeService:
             for item in error.errors(include_input=False, include_url=False)
         ]
 
-    async def _call_model_round(
+    async def _call_model_round(self, workflow, node, *, binding, role, **options):
+        """Only retry model admission, never the surrounding node, tool loop or callback."""
+        db = self.model_invocation_service.db_session
+        route = await db.get(LlmRunModelRoute, workflow.run_id)
+        routed = bool(route and role in route.requirements_json["roles"])
+        try:
+            return await self._invoke_round(
+                workflow, node, binding=binding, role=role, pool_routed=routed, **options
+            )
+        except AgentTargetChanged as change:
+            for name in route.requirements_json["roles"]:
+                current = self.execution_bindings.get(name)
+                if current:
+                    current.provider = change.entry.provider
+                    current.model = change.entry.model_identifier
+            options["timeout_seconds"] = change.timeout_seconds
+            replacement = AgentModelBinding.model_validate(workflow.role_bindings_json[role])
+            return await self._invoke_round(
+                workflow, node, binding=replacement, role=role, pool_routed=True, **options
+            )
+
+    async def _invoke_round(
         self,
         workflow,
         node,
         *,
+        pool_routed: bool,
         binding,
         role,
         purpose,
@@ -411,7 +436,7 @@ class AgentModelNodeService:
         output_repair: bool = False,
         runtime_source_paths: tuple[tuple[str, ...], ...] | None = None,
     ) -> ResponsesResult:
-        """Build node input and audit trusted source paths; retain legacy structured requests."""
+        """Price and guard each physical attempt, including a separately admitted replacement."""
 
         plain_output = model_output is None
         prompted_json = not plain_output and binding.structured_output_mode == "prompted_json"
@@ -583,63 +608,71 @@ class AgentModelNodeService:
             float(timeout_seconds or binding.timeout_seconds),
             remaining_wall_time_ms / 1_000,
         )
+
         async def publish_answer_delta(delta):
             if delta:
                 await self.workflow_state.append_event(
-                    workflow, node=node, event_type="agent.answer.delta",
+                    workflow,
+                    node=node,
+                    event_type="agent.answer.delta",
                     public_summary="Final answer is being generated",
                     public_payload={"text_delta": delta},
                 )
 
         try:
-            response = await self.model_invocation_service.generate(
-                ResponsesRequest(
-                    run_id=workflow.run_id,
-                    current_user_message_id=current_user_message_id,
-                    append_input_to_context=current_user_message_id is not None,
-                    task_id=node.task_id,
-                    provider=binding.provider,
-                    model=binding.model,
-                    input=serialized_model_input,
-                    instructions=instructions,
-                    output_schema=output_schema,
-                    # Do not ask a gateway to parse a correction before we can record and
-                    # validate its raw text. Native-schema corrections retain their schema.
-                    json_object_output=prompted_json and not tool_round and not output_repair,
-                    tools=(tool_definitions or []) if tool_round else [],
-                    continuation_from_attempt_id=continuation_attempt_id,
-                    reasoning=reasoning,
-                    max_output_tokens=binding.max_output_tokens,
-                    timeout_seconds=effective_timeout_seconds,
-                    metadata={
-                        "workflow_execution_id": workflow.workflow_execution_id,
-                        "node_execution_id": node.node_execution_id,
-                        "agent_node_key": node.node_key.split(".", maxsplit=1)[0],
-                        "agent_node_execution_key": node.node_key,
-                        "agent_role": role,
-                        "workflow_round": str((node.input_json or {}).get("workflow_round", 1)),
-                        **({"node_output_repair": "1"} if output_repair else {}),
-                        **(
-                            {
-                                "loaded_tool_versions": serialize_agent_generated_json(
-                                    tool_versions or {}
-                                )
-                            }
-                            if tool_round
-                            else {}
-                        ),
-                    },
-                    idempotency_key=(
-                        f"agent:{workflow.workflow_execution_id}:{node.node_sequence}"
-                        + (f":round:{round_index}" if tool_round else "")
-                        + (":round:repair:1" if output_repair else "")
+            request = ResponsesRequest(
+                run_id=workflow.run_id,
+                current_user_message_id=current_user_message_id,
+                append_input_to_context=current_user_message_id is not None,
+                task_id=node.task_id,
+                provider=binding.provider,
+                model=binding.model,
+                input=serialized_model_input,
+                instructions=instructions,
+                output_schema=output_schema,
+                # Do not ask a gateway to parse a correction before we can record and
+                # validate its raw text. Native-schema corrections retain their schema.
+                json_object_output=prompted_json and not tool_round and not output_repair,
+                tools=(tool_definitions or []) if tool_round else [],
+                continuation_from_attempt_id=continuation_attempt_id,
+                reasoning=reasoning,
+                max_output_tokens=binding.max_output_tokens,
+                timeout_seconds=effective_timeout_seconds,
+                metadata={
+                    "workflow_execution_id": workflow.workflow_execution_id,
+                    "node_execution_id": node.node_execution_id,
+                    "agent_node_key": node.node_key.split(".", maxsplit=1)[0],
+                    "agent_node_execution_key": node.node_key,
+                    "agent_role": role,
+                    "workflow_round": str((node.input_json or {}).get("workflow_round", 1)),
+                    **({"node_output_repair": "1"} if output_repair else {}),
+                    **(
+                        {
+                            "loaded_tool_versions": serialize_agent_generated_json(
+                                tool_versions or {}
+                            )
+                        }
+                        if tool_round
+                        else {}
                     ),
-                    stream=False,
+                },
+                idempotency_key=(
+                    f"agent:{workflow.workflow_execution_id}:{node.node_sequence}"
+                    + (f":round:{round_index}" if tool_round else "")
+                    + (":round:repair:1" if output_repair else "")
                 ),
+                stream=False,
+            )
+            request._pool_routed = pool_routed
+            response = await self.model_invocation_service.generate(
+                request,
                 context_source_references=context_source_references,
                 defer_structured_validation=True,
-                **({"on_text_delta": publish_answer_delta}
-                   if node.node_key in {"final_synthesis", "general_agent"} and not output_repair else {}),
+                **(
+                    {"on_text_delta": publish_answer_delta}
+                    if node.node_key in {"final_synthesis", "general_agent"} and not output_repair
+                    else {}
+                ),
                 tool_history_before_input=output_repair,
                 **(
                     {

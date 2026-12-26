@@ -3,10 +3,10 @@
 import asyncio
 import uuid
 
-from nexuspilot_models.contracts import StreamEventType
+from nexuspilot_models.contracts import ProviderName, StreamEventType
 from sqlalchemy import func, select
 
-from nexuspilot_api.models import LlmRun
+from nexuspilot_api.models import LlmRun, LlmRunModelRoute
 from nexuspilot_api.models.base import utc_now
 from nexuspilot_api.models.enums import RunStatus
 from nexuspilot_api.models.quick_response import QuickResponseEvent, QuickResponseExecution
@@ -72,7 +72,7 @@ async def execute_quick_response(factory, storage, registry, prices, execution_i
 async def _execute_claim(factory, storage, registry, prices, claim):
     """Rebuild completed model/tool boundaries; unknown outcomes never authorize redispatch.
 
-    Only the resolved request may run; the alias marker belongs to admission and replay.
+    Follow a committed pre-generation replacement, never reselect from today's pool.
     The final reply and event are committed atomically with terminal Run state.
     """
     execution_id = claim.execution_id
@@ -83,10 +83,23 @@ async def _execute_claim(factory, storage, registry, prices, claim):
         db.info["body_storage"] = storage
         try:
             saved = await read_request(storage, row.request_uri)
-            saved.pop("_requested_model", None)
+            logical = saved.pop("_requested_model", None)
             payload = ResponsesRequest.model_validate(saved)
             if payload.provider is None:
                 raise ValueError("Missing saved provider for quick response")
+            if logical == "default":
+                route = await db.get(LlmRunModelRoute, row.run_id)
+                if route is not None:
+                    if route.entry_point != "quick" or (
+                        route.decisions_json[0]["selected"]
+                        != f"{payload.provider.value}/{payload.model}"
+                    ):
+                        raise QuickResponseOutcomeUnknown("Saved route and admission do not match")
+                    provider, model = route.target.split("/", 1)
+                    payload = payload.model_copy(
+                        update={"provider": ProviderName(provider), "model": model}
+                    )
+                    payload._pool_routed = True
             payload = payload.model_copy(update={"stream": True})
             invocation = ModelInvocationService(
                 registry=registry, prices=prices, db_session=db, storage=storage

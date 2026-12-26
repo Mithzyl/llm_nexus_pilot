@@ -166,17 +166,40 @@ class AgentWorkflowExecutionService:
     async def _prepare_bindings(
         self, run_id: str, payload: AgentWorkflowCreate
     ) -> AgentWorkflowCreate:
-        """Resolve all logical roles once, without changing explicitly chosen roles or budgets."""
+        """Admit one target satisfying every logical role, leaving explicit bindings untouched."""
+        from nexuspilot_api.core.config import get_settings
         from nexuspilot_api.features.identity.services.application_usage import pin_workflow_default
+        from nexuspilot_api.services.model_pool_routing import RouteNeeds, reasoning_requirement
+        from nexuspilot_api.services.tool_context import estimate_text_tokens
 
         roles = dict(payload.role_bindings)
         defaults = {k: v for k, v in roles.items() if isinstance(v, DefaultAgentBinding)}
         if defaults:
-            target = await resolve_run_default(self.db_session, self.registry, run_id=run_id)
+            needs = None
+            if get_settings().default_model_pool:
+                run = await self.db_session.get(LlmRun, run_id)
+                needs = RouteNeeds(
+                    stream="controller" in defaults,
+                    tools=(
+                        payload.execution_profile != "model_only_v1"
+                        and payload.application_native_tools_enabled
+                    ),
+                    structured=payload.workflow_name == "model_only"
+                    and any(b.structured_output_mode == "native_schema" for b in defaults.values()),
+                    reasoning=reasoning_requirement(payload.reasoning),
+                    context_tokens=estimate_text_tokens(run.user_request)
+                    + estimate_text_tokens(payload.application_protocol_instructions or "")
+                    + max(b.max_output_tokens or 1 for b in defaults.values()),
+                    roles=tuple(sorted(defaults)),
+                )
+            target = await resolve_run_default(
+                self.db_session, self.registry, run_id=run_id, needs=needs, entry_point="agent"
+            )
             await pin_workflow_default(self.db_session, run_id, model_name(target))
             for role, binding in defaults.items():
                 roles[role] = AgentModelBinding(
-                    provider=target.provider, model=target.model_identifier,
+                    provider=target.provider,
+                    model=target.model_identifier,
                     **binding.model_dump(exclude={"model"}),
                 )
             payload = payload.model_copy(update={"role_bindings": roles, "model": None})

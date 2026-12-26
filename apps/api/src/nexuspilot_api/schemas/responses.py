@@ -14,7 +14,7 @@ from nexuspilot_models.contracts import (
     ToolCall,
     ToolDefinition,
 )
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from nexuspilot_api.schemas.context_builds import RuntimeContextSourceReferences
 
@@ -23,6 +23,10 @@ class ResponsesRequest(BaseModel):
     """Accept the platform default or an explicit provider/model pair for a workspace response."""
 
     model_config = ConfigDict(extra="forbid")
+
+    # Never accept a route or retry privilege from request metadata or a browser body.
+    _pool_routed: bool = PrivateAttr(default=False)
+    _retry_deadlines: tuple[float, float | None] | None = PrivateAttr(default=None)
 
     run_id: str
     current_user_message_id: str | None = Field(default=None, min_length=1, max_length=36)

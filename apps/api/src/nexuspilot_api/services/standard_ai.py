@@ -11,6 +11,7 @@ from nexuspilot_models.contracts import StreamEventType
 from nexuspilot_models.errors import ModelProviderError
 from sqlalchemy import update
 
+from nexuspilot_api.core.config import get_settings
 from nexuspilot_api.features.identity.models.platform_access import ApplicationAccessPolicy
 from nexuspilot_api.features.identity.services.application_usage import (
     bind_access,
@@ -34,14 +35,23 @@ from nexuspilot_api.services.default_model import (
     model_name,
     require_default,
 )
+from nexuspilot_api.services.model_pool_routing import RouteNeeds, bind_pool_route, choose_member
+from nexuspilot_api.services.tool_context import estimate_text_tokens
 
 
-async def available_models(db, registry, identity, *, requested=None):
-    """Filter physical names and the one platform target independently of App list order.
+async def available_models(db, registry, identity):
+    """Expose allowed names without reserving a slot or creating a Run."""
+    models, _ = await _standard_targets(db, registry, identity)
+    return models
+
+
+async def _standard_targets(db, registry, identity, *, requested=None, needs=None):
+    """Filter physical names separately from the optional operator-selected pool.
 
     Listing hides unavailable aliases. An actual alias request must distinguish an outage
     from a denied legacy grant or a capability the application does not have.
     """
+    selected = None
     entries = await model_directory(db, registry)
     models = {
         model_name(item): item
@@ -58,19 +68,44 @@ async def available_models(db, registry, identity, *, requested=None):
         not identity.application_id or (policy and policy.public_ai_enabled)
     ) and "memory.generate" in public_capabilities("standard"):
         aliases.append(MEMORY_ALIAS)
-    if requested in aliases or any(m.is_default and m.selectable for m in entries):
+    if get_settings().default_model_pool:
+        if requested is None or requested in aliases:
+            try:
+                selected = await choose_member(
+                    db,
+                    registry,
+                    needs or RouteNeeds(),
+                    entries=entries,
+                    allowed=None if identity.models == (DEFAULT_MODEL,) else identity.models,
+                )
+            except (ModelProviderError, HTTPException):
+                if requested is not None:
+                    raise
+            else:
+                models.update(dict.fromkeys(aliases, selected.entry))
+    elif requested in aliases or any(m.is_default and m.selectable for m in entries):
         default = require_default(entries)
         if identity.models == (DEFAULT_MODEL,) or model_name(default) in models:
             models.update(dict.fromkeys(aliases, default))
         elif requested in aliases:
             raise HTTPException(403, "Default model not approved")
-    return models
+    return models, selected
 
 
 async def new_request(service, identity, body):
-    """Persist an isolated request without native prompts, external mapping or workspace tools."""
+    """Pin a logical target before dispatch, without opening a second App request on failure."""
     db = service.db_session
-    routes = await available_models(db, service.registry, identity, requested=body.model)
+    needs = RouteNeeds(stream=body.stream)
+    if get_settings().default_model_pool and body.model in (*CHAT_ALIASES, MEMORY_ALIAS):
+        needs = RouteNeeds(
+            stream=body.stream,
+            context_tokens=sum(estimate_text_tokens(m.content) + 4 for m in body.messages)
+            + (body.max_tokens or body.max_completion_tokens or 1)
+            + (256 if body.model == MEMORY_ALIAS else 0),
+        )
+    routes, selected = await _standard_targets(
+        db, service.registry, identity, requested=body.model, needs=needs
+    )
     route = routes.get(body.model)
     if not route:
         raise HTTPException(404, "Unavailable model")
@@ -99,6 +134,9 @@ async def new_request(service, identity, body):
         policy = await db.get(ApplicationAccessPolicy, identity.application_id)
         require_model_grant(access, policy, model_name(route))
     payload = body.to_invocation(run.run_id, route)
+    if selected:
+        bind_pool_route(db, run.run_id, selected, needs, "standard")
+        payload._pool_routed = True
     if suggestions:
         payload = proposal_request(payload)
     await db.commit()

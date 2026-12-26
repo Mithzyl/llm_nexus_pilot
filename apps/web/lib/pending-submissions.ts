@@ -1,4 +1,4 @@
-import type { AgentWorkflowCreate, ProviderName, ReasoningConfiguration, RunStatus } from "./types";
+import type { AgentWorkflowCreate, ReasoningConfiguration, RunStatus, SubmittedModel } from "./types";
 import type { MemoryDisclosureSelection } from "./memory-disclosure";
 
 type SubmissionIdentity = {
@@ -6,8 +6,8 @@ type SubmissionIdentity = {
   sessionKey: string; turnKey: string; input: string; fileIds: string[];
   memoryDisclosures?: MemoryDisclosureSelection[];
 };
-export type QuickResponseParameters = {
-  provider: ProviderName; model: string; timeout_seconds: number | null;
+export type QuickResponseParameters = SubmittedModel & {
+  timeout_seconds: number | null;
   reasoning?: ReasoningConfiguration;
   reasoning_display_policy: "hidden" | "summary-only" | "provider-visible";
 };
@@ -24,7 +24,7 @@ export function quickResponseRequest(value: PendingSubmission, runId: string, me
     input: value.input, idempotency_key: value.responseKey, stream: true};
 }
 
-/** Recognize existing Agent records and reject incomplete quick records before any network write. */
+/** Only the exact logical default may omit a provider in a saved quick submission. */
 function validExecution(value: PendingSubmission): boolean {
   if (value.mode !== "quick") {
     return (value.version === 1 || (value.version === 2 && value.mode === "agent")) &&
@@ -32,7 +32,8 @@ function validExecution(value: PendingSubmission): boolean {
   }
   const parameters = value.response;
   return value.version === 2 && typeof value.responseKey === "string" && value.responseKey.length >= 8 &&
-    Boolean(parameters && typeof parameters.provider === "string" && parameters.provider.length &&
+    Boolean(parameters && ((typeof parameters.provider === "string" && parameters.provider.length) ||
+      (parameters.provider === undefined && parameters.model === "default")) &&
       typeof parameters.model === "string" && parameters.model.length &&
       ["hidden", "summary-only", "provider-visible"].includes(parameters.reasoning_display_policy) &&
       (parameters.timeout_seconds === null || (Number.isFinite(parameters.timeout_seconds) &&

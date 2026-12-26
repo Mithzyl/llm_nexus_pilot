@@ -148,7 +148,7 @@ from nexuspilot_api.models.model_attempts import (
     LlmModelAttempt,
     LlmModelTransportAttempt,
 )
-from nexuspilot_api.models.model_pools import LlmModelPool, LlmModelPoolMember
+from nexuspilot_api.models.model_pools import LlmModelPool, LlmModelPoolMember, LlmRunModelRoute
 from nexuspilot_api.models.model_reasoning import (
     LlmModelResponseEvent,
     LlmProviderContinuationState,
@@ -231,6 +231,7 @@ __all__ = [
     "LlmModelAttempt",
     "LlmModelPool",
     "LlmModelPoolMember",
+    "LlmRunModelRoute",
     "LlmModelTransportAttempt",
     "LlmModelResponseEvent",
     "LlmProviderContinuationState",

@@ -4,14 +4,16 @@ import type {
   ModelReasoningSelection,
   ProviderCatalog,
   ProviderName,
+  SubmittedModel,
 } from "./types";
 
 export type ModelSelection = {
   provider: ProviderName | "";
   model: string;
+  followDefault?: boolean;
 };
 
-/** Project selectable models while distinguishing an unavailable default from a legacy server. */
+/** Keep a routed default distinct from the current preview and the legacy fixed selection. */
 export function modelDirectoryToProviderCatalog(
   entries: ModelDirectoryEntry[],
 ): ProviderCatalog {
@@ -50,6 +52,7 @@ export function modelDirectoryToProviderCatalog(
   const target = entries.find(entry => entry.is_default && entry.selectable);
   const hasDefaultContract = entries.some(entry => entry.is_default !== undefined);
   return {
+    ...(entries.some(entry => entry.pool_routing) ? {pool_routing: true} : {}),
     ...(hasDefaultContract ? {
       platform_default: target ? { provider: target.provider, model: target.model_identifier } : null,
     } : {}),
@@ -73,10 +76,13 @@ export function resolveModelReasoningSelection(
   return policy.default_enabled ? policy.default_effort : "disabled";
 }
 
-/** Prefer a saved choice over the platform default; only legacy catalogs use first available. */
+/** Prefer a fixed preference; only an unpinned selection may follow a pool after a refresh. */
 export function resolveInitialModelSelection(catalog: ProviderCatalog, preferred?: ModelSelection | null): ModelSelection {
   if (preferred?.provider && catalog.models_by_provider[preferred.provider]?.includes(preferred.model)) {
-    return preferred;
+    return {provider: preferred.provider, model: preferred.model};
+  }
+  if (catalog.pool_routing && catalog.platform_default) {
+    return {...catalog.platform_default, followDefault: true};
   }
   if (catalog.platform_default !== undefined) {
     return catalog.platform_default ?? { provider: "", model: "" };
@@ -98,13 +104,18 @@ export function readModelPreference(storage: Pick<Storage, "getItem">, userId: s
   }
 }
 
-/** Save an explicit model choice for this user without storing credentials or conversation text. */
-export function writeModelPreference(storage: Pick<Storage, "setItem">, userId: string, selection: ModelSelection): void {
+/** Persist only fixed choices. Returning to automatic routing clears the previous preference. */
+export function writeModelPreference(storage: Pick<Storage, "setItem">, userId: string, selection: ModelSelection | null): void {
   try {
     storage.setItem(`nexuspilot:model:${encodeURIComponent(userId)}`, JSON.stringify(selection));
   } catch {
     // Model selection remains usable when browser storage is unavailable.
   }
+}
+
+/** Keep the exact logical or explicit choice on the wire and in the pending submission. */
+export function submissionTarget(provider: ProviderName, model: string, followDefault: boolean): SubmittedModel {
+  return followDefault ? {model: "default"} : {provider, model};
 }
 
 /** Filter the active provider's configured options with a case-insensitive model query. */

@@ -56,6 +56,24 @@ test("quick submission preserves response identity and model across reload", () 
   assert.deepEqual(readPendingSubmissions(db, "bob"), []);
 });
 
+/** Do not convert a saved alias to the catalog preview when recovering a submitted turn. */
+test("quick and agent keep a providerless default across request construction and reload", () => {
+  const db = storage();
+  const request: PendingSubmission = {
+    version: 2, mode: "quick", id: "quick-default", owner: "alice", sessionId: null,
+    sessionKey: "session-key", turnKey: "turn-key", input: "hello", fileIds: [],
+    responseKey: "response-key",
+    response: {model: "default", timeout_seconds: null, reasoning_display_policy: "hidden"},
+  };
+  savePendingSubmission(db, request);
+  const payload = quickResponseRequest(readPendingSubmissions(db, "alice")[0], "run", "message");
+  assert.equal(payload.model, "default");
+  assert.equal("provider" in payload, false);
+  const agent = createGeneralAgentWorkflowRequest({binding: {model: "default"},
+    reviewPolicy: "always", maxParallelAgents: 1, idempotencyKey: "agent-default"});
+  for (const role of Object.values(agent.role_bindings)) assert.deepEqual(role, {model:"default"});
+});
+
 /** Corrupt quick parameters must stop recovery rather than silently use current UI defaults. */
 test("quick recovery rejects missing model or response key", () => {
   for (const response of [{provider: "opencode"}, {provider: "opencode", model: "saved-model"}]) {

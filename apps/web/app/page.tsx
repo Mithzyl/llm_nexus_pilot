@@ -161,7 +161,7 @@ import {
 } from "../lib/session-list";
 import { runEvidenceTargetForMessage } from "../lib/run-evidence";
 import { usePathname } from "next/navigation";
-import { readModelPreference, writeModelPreference } from "../lib/model-catalog";
+import { readModelPreference, submissionTarget, writeModelPreference } from "../lib/model-catalog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { followWorkflowResult } from "../lib/workflow-recovery";
 import type { CSSProperties, KeyboardEvent } from "react";
@@ -306,6 +306,7 @@ function createLocalMessage(
 /**
  * Render the workspace and coordinate durable API flow, distinguishing confirmed cancellation
  * from a local response abort whose server-side outcome is not yet known.
+ * Keep the model preview separate from an explicit target when saving the original request.
  */
 export default function Home() {
   const pathname = usePathname();
@@ -336,6 +337,8 @@ export default function Home() {
   >("loading");
   const [selectedProvider, setSelectedProvider] = useState<ProviderName | "">("");
   const [selectedModel, setSelectedModel] = useState("");
+  const [followDefault, setFollowDefault] = useState(false);
+  const target = submissionTarget(selectedProvider as ProviderName, selectedModel, followDefault);
   const [pendingUploadFiles, setPendingUploadFiles] = useState<File[]>([]);
   const [pendingProjectFiles, setPendingProjectFiles] = useState<SelectedProjectFile[]>([]);
   const [uploadProgress, setUploadProgress] = useState("");
@@ -825,13 +828,14 @@ export default function Home() {
     );
   }, []);
 
-  /** Restore the user's available model and apply its effort and presentation defaults. */
+  /** Restore fixed preferences or follow the server's routed default using its current preview. */
   const applyInitialModelSelection = useCallback((catalog: ProviderCatalog) => {
     const preferred = workspacePrincipal
       ? readModelPreference(window.localStorage, workspacePrincipal.user_id) : null;
     const initialSelection = resolveInitialModelSelection(catalog, preferred);
     setSelectedProvider(initialSelection.provider);
     setSelectedModel(initialSelection.model);
+    setFollowDefault(Boolean(initialSelection.followDefault));
     if (!initialSelection.provider || !initialSelection.model) {
       applyReasoningDisplayPolicyForModel("none");
       return;
@@ -860,6 +864,7 @@ export default function Home() {
     setReasoningEffort,
     setSelectedModel,
     setSelectedProvider,
+    setFollowDefault,
   ]);
 
   /** Record an explicit display preference so model switches do not silently increase disclosure. */
@@ -868,7 +873,7 @@ export default function Home() {
     setReasoningDisplayPolicy(policy);
   }
 
-  /** Load the provider catalog independently from conversation history for an explicit retry. */
+  /** Retry the catalog without restoring an obsolete automatic target after a read failure. */
   async function loadProviderCatalog() {
     const { controller, requestId, timeoutId } = startProviderCatalogRequest();
     setProviderCatalogState("loading");
@@ -884,6 +889,7 @@ export default function Home() {
       setProviderCatalog(EMPTY_PROVIDER_CATALOG);
       setSelectedProvider("");
       setSelectedModel("");
+      setFollowDefault(false);
       setReasoningDisplayPolicy("hidden");
       setProviderCatalogState("error");
     } finally {
@@ -941,6 +947,7 @@ export default function Home() {
         setProviderCatalog(EMPTY_PROVIDER_CATALOG);
         setSelectedProvider("");
         setSelectedModel("");
+        setFollowDefault(false);
         setReasoningDisplayPolicy("hidden");
         setProviderCatalogState("error");
       })
@@ -1264,7 +1271,7 @@ export default function Home() {
   }
 
   /**
-   * Start the general tool loop with the selected model and review policy;
+   * Start the general tool loop with the selected logical or explicit model and review policy;
    * Follow a finite Worker acknowledgement or inline stream through saved results;
    * never duplicate the backend-created final Message when the connection ends.
    */
@@ -1277,9 +1284,8 @@ export default function Home() {
   ): Promise<AgentWorkflowResult> {
     if (isCurrent()) resetAgentWorkflowFacts();
     const binding = {
-      provider: selectedProvider as ProviderName,
-      model: selectedModel,
-      structured_output_mode: agentStructuredOutputMode(selectedProvider as ProviderName),
+      ...target,
+      structured_output_mode: followDefault ? "prompted_json" as const : agentStructuredOutputMode(selectedProvider as ProviderName),
       timeout_seconds: 60,
     };
     const controller = new AbortController();
@@ -2080,6 +2086,7 @@ export default function Home() {
    * Submit one atomic Run/Message turn, then stream its anchored quick or Agent response.
    * Replace optimistic messages with saved records before deciding whether the turn is finished.
    * Keep the previous execution facts until uploads and new-turn persistence succeed.
+   * Save the alias itself for automatic routing; a replay must not pin the preview.
    */
   async function submitCurrentDraft() {
     const input = draft.trim();
@@ -2208,14 +2215,14 @@ export default function Home() {
         pendingSubmission = submittedMode === "agent" ? {
           ...identity, version: 2, mode: "agent",
           workflow: createGeneralAgentWorkflowRequest({
-            binding: { provider: selectedProvider as ProviderName, model: selectedModel,
-              structured_output_mode: agentStructuredOutputMode(selectedProvider as ProviderName),
+            binding: { ...target,
+              structured_output_mode: followDefault ? "prompted_json" : agentStructuredOutputMode(selectedProvider as ProviderName),
               timeout_seconds: 60 },
             reviewPolicy, maxParallelAgents, idempotencyKey: crypto.randomUUID(),
             reasoning: createReasoningConfiguration(reasoningEffort, selectedReasoningPolicy),
           }),
         } : {...identity, version: 2, mode: "quick", responseKey: crypto.randomUUID(),
-          response: {provider: selectedProvider as ProviderName, model: selectedModel,
+          response: {...target,
             timeout_seconds: null,
             reasoning: createReasoningConfiguration(reasoningEffort, selectedReasoningPolicy),
             reasoning_display_policy: reasoningDisplayPolicy}};
@@ -2277,7 +2284,9 @@ export default function Home() {
         await cancelPreparedRun(createdRun.run_id);
         throw new DOMException("Preparation cancelled", "AbortError");
       }
-      view.setRunModelFacts({ provider: selectedProvider, model: selectedModel });
+      view.setRunModelFacts(followDefault
+        ? { provider: "Nexus", model: "平台默认" }
+        : { provider: selectedProvider, model: selectedModel });
       try {
         await grantSelectedMemories(createdRun.run_id, selectedDisclosures, uploadController.signal);
       } catch (error) {
@@ -2319,8 +2328,7 @@ export default function Home() {
           ? quickResponseRequest(pendingSubmission, createdRun.run_id, createdTurn.message.message_id) : {
           run_id: createdRun.run_id,
           current_user_message_id: createdTurn.message.message_id,
-          provider: selectedProvider,
-          model: selectedModel,
+          ...target,
           input,
           timeout_seconds: null,
           reasoning: createReasoningConfiguration(reasoningEffort, selectedReasoningPolicy),
@@ -3057,13 +3065,15 @@ export default function Home() {
                     catalogState={providerCatalogState}
                     selectedProvider={selectedProvider}
                     selectedModel={selectedModel}
+                    followDefault={followDefault}
                     disabled={isSending}
                     onRetry={() => void loadProviderCatalog()}
-                    onChange={(provider, model) => {
+                    onChange={(provider, model, automatic = false) => {
+                      setFollowDefault(automatic);
                       setSelectedProvider(provider);
                       setSelectedModel(model);
                       if (workspacePrincipal) {
-                        writeModelPreference(window.localStorage, workspacePrincipal.user_id, { provider, model });
+                        writeModelPreference(window.localStorage, workspacePrincipal.user_id, automatic ? null : { provider, model });
                       }
                       const nextReasoningPolicy =
                         providerCatalog.reasoning_policies_by_provider_model?.[provider]?.[model];

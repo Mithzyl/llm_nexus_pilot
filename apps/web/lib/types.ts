@@ -111,6 +111,7 @@ export type ProviderName =
 
 export type ProviderCatalog = {
   providers: ProviderName[];
+  pool_routing?: boolean;
   /** Absent on older servers; null means no usable default and requires manual selection. */
   platform_default?: { provider: ProviderName; model: string } | null;
   models_by_provider: Partial<Record<ProviderName, string[]>>;
@@ -159,6 +160,7 @@ export type ReasoningConfiguration = {
 export type ModelDirectoryEntry = {
   model_id: string;
   is_default?: boolean;
+  pool_routing?: boolean;
   provider: ProviderName;
   model_identifier: string;
   display_name: string;
@@ -461,9 +463,10 @@ export type AgentWorkflowEventType =
   | "agent.controller.plan_repair.completed"
   | "agent.controller.plan_repair.skipped";
 
-export type AgentModelBinding = {
-  provider: ProviderName;
-  model: string;
+/** An explicit gateway may itself have a model called "default"; only absence of provider routes. */
+export type SubmittedModel = {provider: ProviderName; model: string} | {provider?: never; model: "default"};
+
+export type AgentModelBinding = SubmittedModel & {
   structured_output_mode?: "native_schema" | "prompted_json";
   timeout_seconds?: number;
   max_output_tokens?: number;

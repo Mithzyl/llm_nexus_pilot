@@ -177,10 +177,11 @@ class GeneralAgentOrchestrator(ModelOnlyWorkflowOrchestrator):
         return True
 
     async def execute(self, workflow, payload, *, resume=None):
-        """Resume a saved main/reviewer tool turn without changing its task, node or sources."""
+        """Resume saved node state with the current durable model bindings for this execution."""
         execution_id = workflow.workflow_execution_id
         self.execution_identity = execution_id
         payload = AgentWorkflowCreate.model_validate(workflow.request_json)
+        self.model_node_service.execution_bindings = payload.role_bindings
         current_node = None
         self.sources = {}
         self.source_by_call = {}

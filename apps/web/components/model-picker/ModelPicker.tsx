@@ -14,8 +14,9 @@ type ModelPickerProps = {
   catalogState?: "loading" | "ready" | "error";
   selectedProvider: ProviderName | "";
   selectedModel: string;
+  followDefault?: boolean;
   disabled?: boolean;
-  onChange: (provider: ProviderName, model: string) => void;
+  onChange: (provider: ProviderName, model: string, followDefault?: boolean) => void;
   onRetry?: () => void;
 };
 
@@ -32,12 +33,13 @@ function providerLabel(provider: ProviderName | ""): string {
     ?? provider.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-/** Display the selected model, or invite explicit selection when the platform default is offline. */
+/** Distinguish automatic selection from a pinned model, even when their current targets match. */
 export function ModelPicker({
   catalog,
   catalogState = "ready",
   selectedProvider,
   selectedModel,
+  followDefault = false,
   disabled = false,
   onChange,
   onRetry,
@@ -66,6 +68,7 @@ export function ModelPicker({
     selectedModel,
   );
   const hasProviders = catalog.providers.length > 0;
+  const preview = catalog.pool_routing && catalog.platform_default;
   const isCatalogLoading = catalogState === "loading";
   const isCatalogError = catalogState === "error";
   const unavailableDefault = catalogState === "ready" && hasProviders &&
@@ -178,13 +181,14 @@ export function ModelPicker({
           isCatalogError
             ? "模型读取失败，点击重试"
             : unavailableDefault ? "默认模型不可用，手动选择模型"
+            : followDefault ? "选择模型，当前平台默认"
             : `选择模型，当前 ${providerLabel(selectedProvider)} ${selectedModel || "未选择"}`
         }
       >
         <span className="provider-orb" aria-hidden="true"><i /></span>
         <span className="model-picker-current">
           <small>{unavailableDefault ? "默认模型不可用" : providerLabel(selectedProvider)}</small>
-          <strong>{selectedModel || (hasProviders ? "选择模型" : emptySelectionLabel)}</strong>
+          <strong>{followDefault ? "平台默认" : selectedModel || (hasProviders ? "选择模型" : emptySelectionLabel)}</strong>
         </span>
         <span className="model-picker-chevron" aria-hidden="true">⌃</span>
       </button>
@@ -196,6 +200,16 @@ export function ModelPicker({
             <button type="button" onClick={() => setIsOpen(false)} aria-label="关闭模型选择器">×</button>
           </div>
 
+          {preview && (
+            <button type="button" className="model-default-choice" aria-pressed={followDefault}
+              onClick={() => {
+                onChange(preview.provider, preview.model, true);
+                setIsOpen(false);
+              }}>
+              <strong>平台默认</strong><span>按任务自动选择</span>
+              <i aria-hidden="true">{followDefault ? "✓" : "→"}</i>
+            </button>
+          )}
           <div className="model-provider-tabs" role="tablist" aria-label="模型提供方">
             {catalog.providers.map((provider) => (
               <button
@@ -252,8 +266,8 @@ export function ModelPicker({
                   type="button"
                   id={`model-option-${index}`}
                   role="option"
-                  aria-selected={selectedProvider === activeProvider && selectedModel === model}
-                  className={`${index === activeModelIndex ? "is-active" : ""} ${selectedProvider === activeProvider && selectedModel === model ? "is-selected" : ""}`}
+                  aria-selected={!followDefault && selectedProvider === activeProvider && selectedModel === model}
+                  className={`${index === activeModelIndex ? "is-active" : ""} ${!followDefault && selectedProvider === activeProvider && selectedModel === model ? "is-selected" : ""}`}
                   key={model}
                   onMouseEnter={() => {
                     setActiveModelIndex(index);
@@ -262,7 +276,7 @@ export function ModelPicker({
                   onClick={() => activeProvider && commitSelection(activeProvider, model)}
                 >
                   <strong title={model}>{model}</strong>
-                  <i aria-hidden="true">{selectedProvider === activeProvider && selectedModel === model ? "✓" : "→"}</i>
+                  <i aria-hidden="true">{!followDefault && selectedProvider === activeProvider && selectedModel === model ? "✓" : "→"}</i>
                 </button>
               )) : (
                 <p className="model-option-empty">

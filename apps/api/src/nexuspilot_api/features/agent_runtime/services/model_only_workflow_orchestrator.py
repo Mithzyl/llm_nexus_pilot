@@ -233,10 +233,11 @@ class ModelOnlyWorkflowOrchestrator:
         workflow: LlmAgentWorkflowExecution,
         payload: AgentWorkflowCreate,
     ) -> None:
-        """Run persisted policy and reconcile late paid usage after terminal execution."""
+        """Run persisted role bindings and reconcile late paid usage after terminal execution."""
 
         execution_id = workflow.workflow_execution_id
         payload = AgentWorkflowCreate.model_validate(workflow.request_json)
+        self.model_node_service.execution_bindings = payload.role_bindings
         current_node: LlmAgentWorkflowNodeExecution | None = None
         try:
             run = await self._require_run(workflow.run_id)
@@ -2397,10 +2398,10 @@ class ModelOnlyWorkflowOrchestrator:
         )
 
     def _public_error_from_exception(self, error: Exception) -> WorkflowErrorRead:
-        """Map expected validation/provider failures to a stable secret-free workflow error."""
+        """Distinguish a proven pre-generation rejection from an inconclusive network failure."""
 
         if isinstance(error, ModelProviderError):
-            outcome_is_known = error.error_type not in {
+            outcome_is_known = error.execution_rejected or error.error_type not in {
                 "timeout",
                 "network_error",
                 "connection_error",

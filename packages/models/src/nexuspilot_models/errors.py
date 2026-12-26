@@ -19,6 +19,7 @@ class ModelProviderError(Exception):
         raw_error: dict[str, Any] | None = None,
         transport_attempts: list[TransportAttempt] | None = None,
         response: ModelResponse | None = None,
+        execution_rejected: bool = False,
     ) -> None:
         """Create a provider error without embedding authentication headers or credentials."""
 
@@ -31,6 +32,8 @@ class ModelProviderError(Exception):
         self.raw_error = raw_error or {}
         self.transport_attempts = transport_attempts or []
         self.response = response
+        # Only a local transport can attest non-execution. A retryable error is not proof.
+        self.execution_rejected = execution_rejected
 
 
 class ProviderNotRegisteredError(ModelProviderError):

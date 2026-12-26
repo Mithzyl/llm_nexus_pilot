@@ -346,6 +346,7 @@ class ModelDirectoryEntryRead(ApiModel):
     """Expose one stable model with current Registry and capability availability evidence."""
 
     is_default: bool = False
+    pool_routing: bool = False
     model_id: str
     provider: ProviderName
     model_identifier: str

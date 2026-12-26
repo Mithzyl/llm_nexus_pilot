@@ -58,6 +58,12 @@ class Settings(BaseSettings):
     default_model: str | None = Field(
         default=None, pattern=r"^[a-z][a-z0-9_]{0,63}/[^\s]{1,128}$"
     )
+    # Selecting a pool does not grant permission to send data to every provider in it.
+    default_model_pool: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_-]{0,63}$")
+    model_pool_allowed_providers: list[Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")]] = (
+        Field(default_factory=list)
+    )
+    model_pool_cooldown_seconds: int = Field(default=60, ge=1, le=900)
     model_idle_timeout_seconds: float = Field(default=90, gt=0, le=600, allow_inf_nan=False)
     model_max_retries: int = Field(default=2, ge=0, le=5)
     model_retry_backoff_seconds: float = Field(default=0.1, ge=0, le=10)

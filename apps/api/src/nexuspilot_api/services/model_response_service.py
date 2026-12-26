@@ -31,6 +31,7 @@ from nexuspilot_models.pricing import PriceCatalog
 from nexuspilot_models.providers.common import preserve_stream_usage
 from nexuspilot_models.registry import ProviderRegistry
 from nexuspilot_models.stream_progress import interrupted_stream_progress
+from nexuspilot_models.transport import single_dispatch
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -50,6 +51,7 @@ from nexuspilot_api.models import (
     LlmProviderContinuationState,
     LlmReasoningBlock,
     LlmRun,
+    LlmRunModelRoute,
     new_id,
 )
 from nexuspilot_api.schemas.context_builds import (
@@ -66,6 +68,7 @@ from nexuspilot_api.services.model_input_manifest import (
     build_runtime_source_manifest,
     build_tool_input_manifest,
 )
+from nexuspilot_api.services.model_pool_routing import dispatch_timeouts
 from nexuspilot_api.services.model_reasoning_policy_service import (
     resolve_registered_model_reasoning,
 )
@@ -155,22 +158,25 @@ def advances_model_output(event: StreamEvent) -> bool:
 
 
 async def bounded_provider_stream(
-    events: AsyncIterator[StreamEvent], idle_seconds: float
+    events: AsyncIterator[StreamEvent], idle_seconds: float, *, pool_routed: bool = False,
+    first_wait: float | None = None,
 ) -> AsyncIterator[StreamEvent]:
     """Budget only time waiting on the adapter, excluding persistence and client backpressure.
 
     Repeated non-output frames spend the same allowance. Keep the caller's overall
     deadline and explicit cancellation independent of this per-progress timeout.
+    Limit routed HTTP sends inside the iterator only, never across a yield to a consumer.
     """
     loop = asyncio.get_running_loop()
-    remaining = idle_seconds
+    remaining = first_wait if first_wait is not None else idle_seconds
     async with aclosing(events):
         while True:
             if remaining <= 0:
                 raise TimeoutError("No provider output")
             started = loop.time()
-            async with asyncio.timeout(remaining):
-                event = await anext(events, None)
+            with single_dispatch() if pool_routed else nullcontext():
+                async with asyncio.timeout(remaining):
+                    event = await anext(events, None)
             if event is None:
                 return
             if advances_model_output(event):
@@ -225,8 +231,11 @@ class ModelInvocationService:
         stored in the private request audit; arbitrary HTTP input cannot set those paths.
         Workflow-only deferred JSON validation preserves generation usage before node repair.
         Text callbacks retain private continuation and reset the idle wait on provider progress.
+        Only a verified rejection before any output can retry the original, unmodified input.
         """
 
+        original_payload = payload
+        started = asyncio.get_running_loop().time()
         model_attempt_id = new_id()
         from nexuspilot_api.services.prompt_scene_service import apply_scene
         payload = await apply_scene(self.db_session, payload)
@@ -257,6 +266,7 @@ class ModelInvocationService:
             runtime_source_input=runtime_source_input,
         )
         provider_dispatch_may_have_started = False
+        received_event = False
         try:
             provider = self.registry.resolve(request.provider, request.model)
             capabilities = self.registry.reasoning_capabilities(
@@ -266,9 +276,12 @@ class ModelInvocationService:
             request = await self._load_provider_continuation(payload, request)
             # The platform deadline remains authoritative even when a provider
             # adapter or custom transport fails to enforce its own timeout.
+            overall, first_wait = dispatch_timeouts(
+                payload, self.settings.model_idle_timeout_seconds
+            )
             provider_dispatch_may_have_started = True
             async with watch_run_cancellation(self.db_session, payload.run_id), asyncio.timeout(
-                payload.timeout_seconds
+                overall
             ), persist_stream_progress(
                 self.db_session, self.storage, request,
                 attempt_id=model_attempt.attempt_id,
@@ -278,17 +291,20 @@ class ModelInvocationService:
                     # Some adapters collect an internal SSE stream even for generate().
                     idle = self.settings.model_idle_timeout_seconds
                     loop = asyncio.get_running_loop()
-                    async with asyncio.timeout(idle) as guard:
+                    async with asyncio.timeout(first_wait) as guard:
                         progress.on_output = lambda: guard.reschedule(loop.time() + idle)
                         try:
-                            response = await provider.generate(request)
+                            with single_dispatch() if payload._pool_routed else nullcontext():
+                                response = await provider.generate(request)
                         finally:
                             progress.on_output = None
                 else:
                     response = None
                     async for event in bounded_provider_stream(
-                        provider.stream(request), self.settings.model_idle_timeout_seconds
+                        provider.stream(request), self.settings.model_idle_timeout_seconds,
+                        pool_routed=payload._pool_routed, first_wait=first_wait,
                     ):
+                        received_event = True
                         if event.type == StreamEventType.TEXT_DELTA:
                             await on_text_delta(event.data.get("delta", ""))
                         elif event.type == StreamEventType.COMPLETED:
@@ -330,12 +346,33 @@ class ModelInvocationService:
             with CancelScope(shield=True):
                 if provider_dispatch_may_have_started:
                     await self._mark_model_attempt_outcome_unknown(
-                        model_attempt, progress=interrupted_stream_progress(exc),
+                        model_attempt,
+                        progress=interrupted_stream_progress(exc),
                     )
                 else:
                     await self._cancel_model_attempt(model_attempt)
             raise
         except ModelProviderError as error:
+            if await self._record_rejection(model_attempt, payload, error, received_event):
+                from nexuspilot_api.services.model_failover import replacement_request
+
+                replacement = await replacement_request(
+                    self, original_payload, model_attempt_id, started, tool_messages=tool_messages
+                )
+                if replacement is not None:
+                    return await self.generate(
+                        replacement,
+                        context_source_references=context_source_references,
+                        request_type=request_type,
+                        defer_structured_validation=defer_structured_validation,
+                        on_text_delta=on_text_delta,
+                        tool_history_before_input=tool_history_before_input,
+                        runtime_source_input=runtime_source_input,
+                    )
+                # The recorded rejection is definitive; restarting a whole Agent is not safe.
+                error.retryable = False
+                raise
+            error.execution_rejected = False
             await self._fail_model_attempt(model_attempt, error)
             raise
         except Exception as exc:
@@ -398,10 +435,12 @@ class ModelInvocationService:
         record_events: bool = True,
         request_type: str | None = None,
     ) -> AsyncIterator[StreamEvent]:
-        """Stream one model round; a server-owned loop may persist its combined public event log."""
+        """Stream one round; only a rejection before any provider event permits a replacement."""
 
         from nexuspilot_api.services.quick_response_recovery import completed_response
 
+        original_payload = payload
+        started = asyncio.get_running_loop().time()
         recovered = await completed_response(self, payload)
         if recovered is not None:
             yield StreamEvent(type=StreamEventType.COMPLETED, sequence=1,
@@ -436,6 +475,7 @@ class ModelInvocationService:
         sequence = 0
         active_reasoning_blocks: dict[str, dict[str, str]] = {}
         provider_dispatch_may_have_started = False
+        received_event = False
         try:
             provider = self.registry.resolve(request.provider, request.model)
             capabilities = self.registry.reasoning_capabilities(
@@ -443,14 +483,20 @@ class ModelInvocationService:
                 request.model,
             )
             request = await self._load_provider_continuation(payload, request)
+            overall, first_wait = dispatch_timeouts(
+                payload, self.settings.model_idle_timeout_seconds
+            )
             provider_dispatch_may_have_started = True
             async for event in self._stream_provider_with_deadline(
                 provider,
                 request,
-                timeout_seconds=payload.timeout_seconds,
+                timeout_seconds=overall,
+                first_wait=first_wait,
                 run_id=payload.run_id,
                 attempt_id=model_attempt.attempt_id,
+                pool_routed=payload._pool_routed,
             ):
+                received_event = True
                 event = self._scope_reasoning_event(event, model_attempt.attempt_id)
                 if event.type in {
                     StreamEventType.REASONING_STARTED,
@@ -535,7 +581,23 @@ class ModelInvocationService:
             model_attempt_task_id = model_attempt.task_id
             model_attempt_started_at = model_attempt.started_at
             model_attempt_first_visible_token_at = model_attempt.first_visible_token_at
-            await self._fail_model_attempt(model_attempt, error)
+            rejected = await self._record_rejection(model_attempt, payload, error, received_event)
+            if rejected:
+                from nexuspilot_api.services.model_failover import replacement_request
+
+                replacement = await replacement_request(
+                    self, original_payload, model_attempt_id, started, tool_messages=tool_messages
+                )
+                if replacement is not None:
+                    async with aclosing(self.stream(
+                        replacement, context_source_references=context_source_references,
+                        record_events=record_events, request_type=request_type,
+                    )) as events:
+                        async for item in events:
+                            yield item
+                    return
+            else:
+                await self._fail_model_attempt(model_attempt, error)
             sequence, interrupted_events = await self._record_interrupted_reasoning_events(
                 active_reasoning_blocks,
                 sequence=sequence,
@@ -618,8 +680,10 @@ class ModelInvocationService:
         timeout_seconds: float | None,
         run_id: str,
         attempt_id: str | None = None,
+        pool_routed: bool = False,
+        first_wait: float | None = None,
     ) -> AsyncIterator[StreamEvent]:
-        """Apply overall and idle deadlines, retaining cancellation and adapter evidence."""
+        """Apply overall and idle deadlines, suppressing nested retries on pool requests."""
 
         try:
             progress_context = (
@@ -633,7 +697,8 @@ class ModelInvocationService:
                 timeout_seconds
             ), progress_context:
                 async for event in bounded_provider_stream(
-                    provider.stream(request), self.settings.model_idle_timeout_seconds
+                    provider.stream(request), self.settings.model_idle_timeout_seconds,
+                    pool_routed=pool_routed, first_wait=first_wait,
                 ):
                     yield event
         except TimeoutError as exc:
@@ -656,6 +721,7 @@ class ModelInvocationService:
     ) -> LlmModelAttempt:
         """Save projected messages, options and native/delegated source hashes before dispatch.
 
+        Reserve the App quota and any pool slot in the same transaction as STARTED.
         Bodies and the input manifest stay in object storage; SQL retains the URI.
         Private continuation is omitted. This record proves prepared input, not
         provider receipt or comprehension, including attempts cancelled before dispatch.
@@ -726,6 +792,10 @@ class ModelInvocationService:
         from nexuspilot_api.features.identity.services.application_usage import reserve_attempt
 
         reservation = await reserve_attempt(self.db_session, model_attempt, request)
+        if payload._pool_routed:
+            from nexuspilot_api.services.model_pool_routing import check_dispatch_slot
+
+            await check_dispatch_slot(self.db_session, self.registry, payload, request)
         self.db_session.add(model_attempt)
         if reservation:
             await self.db_session.flush()
@@ -782,6 +852,7 @@ class ModelInvocationService:
         behavior. Anchored requests fail before provider dispatch when their Run,
         Session, model catalog, or message lineage is inconsistent. Parsed sources
         are revalidated before dispatch; historical native Context remains read-only.
+        A replacement gets its own immutable context without changing the submitted key.
         """
 
         if payload.current_user_message_id is None:
@@ -794,6 +865,11 @@ class ModelInvocationService:
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="Anchored responses require a Session-owned Run",
             )
+        context_key = self._context_idempotency_key(payload.idempotency_key, model_attempt_id)
+        if payload._pool_routed:
+            route = await self.db_session.get(LlmRunModelRoute, run.run_id)
+            if route and route.rejected_attempt_id:
+                context_key += f":via:{route.rejected_attempt_id}"
         context_build, _ = await build_runtime_context(
             self.db_session,
             ContextBuildCreate(
@@ -811,10 +887,7 @@ class ModelInvocationService:
                 ),
                 recent_message_count=100,
                 source_references=(context_source_references or RuntimeContextSourceReferences()),
-                idempotency_key=self._context_idempotency_key(
-                    payload.idempotency_key,
-                    model_attempt_id,
-                ),
+                idempotency_key=context_key,
             ),
             object_storage=self.storage,
         )
@@ -1157,6 +1230,45 @@ class ModelInvocationService:
             await self.db_session.rollback()
             return None
         return durable_attempt
+
+    async def _record_rejection(self, attempt, payload, error, received_event: bool) -> bool:
+        """Release a reservation only with transport proof and no generation or usage signals."""
+        if (
+            not payload._pool_routed
+            or not error.execution_rejected
+            or received_event
+            or error.response is not None
+            or error.provider_request_id
+            or len(error.transport_attempts) != 1
+        ):
+            return False
+        progress = interrupted_stream_progress(error) or {}
+        if any(
+            progress.get(key)
+            for key in (
+                "event_count",
+                "first_output_at",
+                "text",
+                "tool_fragments",
+                "usage",
+                "reasoning_characters",
+            )
+        ):
+            return False
+        row = await self.db_session.get(
+            LlmModelAttempt, attempt.attempt_id, with_for_update=True, populate_existing=True
+        )
+        if not row or row.status != AttemptStatus.STARTED or row.first_visible_token_at:
+            return False
+        row.status = AttemptStatus.FAILED
+        row.error_code = error.error_type
+        row.error_message = "Provider rejected the request before generation"
+        row.input_tokens = row.output_tokens = 0
+        row.estimated_cost = Decimal(0)
+        row.completed_at = datetime.now(UTC)
+        self._add_provider_transport_attempts(row.attempt_id, error.transport_attempts)
+        await self.db_session.commit()
+        return True
 
     async def _fail_model_attempt(
         self,

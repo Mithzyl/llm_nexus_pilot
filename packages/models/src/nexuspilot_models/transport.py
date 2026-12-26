@@ -4,15 +4,43 @@ import asyncio
 import json
 import time
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
 import httpx
 
 from nexuspilot_models.contracts import TransportAttempt
-from nexuspilot_models.errors import ModelProviderError
 from nexuspilot_models.diagnostics import provider_error_diagnostic
+from nexuspilot_models.errors import ModelProviderError
+
+_single_dispatch = ContextVar("model_single_dispatch", default=False)
+
+
+@contextmanager
+def single_dispatch():
+    """Leave retry ownership to the pool for this invocation, not other concurrent clients."""
+    token = _single_dispatch.set(True)
+    try:
+        yield
+    finally:
+        _single_dispatch.reset(token)
+
+
+def _explicit_rejection(code: int, body: bytes) -> bool:
+    """Only accept an HTTP admission rejection with no visible output or usage envelope."""
+    if code not in (401, 403, 429):
+        return False
+    try:
+        payload = json.loads(body)
+    except (ValueError, RecursionError):
+        return False
+    if not isinstance(payload, dict) or not isinstance(payload.get("error"), dict):
+        return False
+    return set(payload) == {"error"} and not (
+        {"usage", "output", "choices", "tool_calls", "partial_response"} & payload["error"].keys()
+    )
 
 
 @dataclass(frozen=True)
@@ -64,10 +92,11 @@ class HttpTransport:
         payload: dict[str, Any],
         timeout_seconds: float | None,
     ) -> JsonHttpResult:
-        """POST JSON with optional unlimited read time; cancellation never triggers a retry."""
+        """POST JSON; routed requests perform one send, even on ambiguous transport errors."""
 
         attempts: list[TransportAttempt] = []
-        for attempt_index in range(1, self.max_retries + 2):
+        retries = 0 if _single_dispatch.get() else self.max_retries
+        for attempt_index in range(1, retries + 2):
             started = time.perf_counter()
             try:
                 response = await self.client.post(
@@ -80,12 +109,15 @@ class HttpTransport:
                 attempts.append(
                     self._network_attempt(attempt_index, started, "timeout", exc)
                 )
-                if attempt_index <= self.max_retries:
+                if attempt_index <= retries:
                     await self._backoff(attempt_index)
                     continue
                 raise ModelProviderError(
                     "timeout",
                     "Model provider request timed out.",
+                    execution_rejected=attempt_index == 1 and isinstance(
+                        exc, (httpx.ConnectTimeout, httpx.PoolTimeout)
+                    ),
                     retryable=True,
                     transport_attempts=attempts,
                 ) from exc
@@ -93,12 +125,13 @@ class HttpTransport:
                 attempts.append(
                     self._network_attempt(attempt_index, started, "network_error", exc)
                 )
-                if attempt_index <= self.max_retries:
+                if attempt_index <= retries:
                     await self._backoff(attempt_index)
                     continue
                 raise ModelProviderError(
                     "network_error",
                     "Model provider network request failed.",
+                    execution_rejected=attempt_index == 1 and isinstance(exc, httpx.ConnectError),
                     retryable=True,
                     transport_attempts=attempts,
                 ) from exc
@@ -129,12 +162,15 @@ class HttpTransport:
                     error_message=safe_message,
                 )
             )
-            if retryable and attempt_index <= self.max_retries:
+            if retryable and attempt_index <= retries:
                 await self._backoff(attempt_index)
                 continue
             raise ModelProviderError(
                 error_type,
                 safe_message,
+                execution_rejected=attempt_index == 1 and _explicit_rejection(
+                    response.status_code, response.content
+                ),
                 retryable=retryable,
                 status_code=response.status_code,
                 raw_error=self._safe_json(response),
@@ -155,7 +191,7 @@ class HttpTransport:
     ) -> AsyncIterator[
         tuple[AsyncIterator[SSEMessage], httpx.Headers, list[TransportAttempt]]
     ]:
-        """Close streams without regenerating completed output or suppressing cancellation.
+        """Close streams without regenerating output; pool dispatch never retries internally.
 
         Adapters may confirm their protocol terminal to retain an otherwise valid
         response after connection cleanup fails. Parsing and business validation
@@ -163,7 +199,8 @@ class HttpTransport:
         """
 
         attempts: list[TransportAttempt] = []
-        for attempt_index in range(1, self.max_retries + 2):
+        retries = 0 if _single_dispatch.get() else self.max_retries
+        for attempt_index in range(1, retries + 2):
             started = time.perf_counter()
             try:
                 stream_context = self.client.stream(
@@ -178,12 +215,15 @@ class HttpTransport:
                 attempts.append(
                     self._network_attempt(attempt_index, started, "timeout", exc)
                 )
-                if attempt_index <= self.max_retries:
+                if attempt_index <= retries:
                     await self._backoff(attempt_index)
                     continue
                 raise ModelProviderError(
                     "timeout",
                     "Model provider stream connection timed out.",
+                    execution_rejected=attempt_index == 1 and isinstance(
+                        exc, (httpx.ConnectTimeout, httpx.PoolTimeout)
+                    ),
                     retryable=True,
                     transport_attempts=attempts,
                 ) from exc
@@ -191,12 +231,13 @@ class HttpTransport:
                 attempts.append(
                     self._network_attempt(attempt_index, started, "network_error", exc)
                 )
-                if attempt_index <= self.max_retries:
+                if attempt_index <= retries:
                     await self._backoff(attempt_index)
                     continue
                 raise ModelProviderError(
                     "network_error",
                     "Model provider stream connection failed.",
+                    execution_rejected=attempt_index == 1 and isinstance(exc, httpx.ConnectError),
                     retryable=True,
                     transport_attempts=attempts,
                 ) from exc
@@ -266,12 +307,15 @@ class HttpTransport:
                     error_message=message,
                 )
             )
-            if retryable and attempt_index <= self.max_retries:
+            if retryable and attempt_index <= retries:
                 await self._backoff(attempt_index)
                 continue
             raise ModelProviderError(
                 error_type,
                 message,
+                execution_rejected=attempt_index == 1 and _explicit_rejection(
+                    response.status_code, body
+                ),
                 retryable=retryable,
                 status_code=response.status_code,
                 raw_error=raw_error,

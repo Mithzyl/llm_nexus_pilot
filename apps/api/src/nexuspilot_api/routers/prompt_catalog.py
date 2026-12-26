@@ -85,9 +85,13 @@ async def get_models(
     requires_tools: bool = False,
     requires_vision: bool = False,
 ) -> list[ModelDirectoryEntryRead]:
-    """Return stable models annotated for the caller's requested capability contract."""
+    """Preview the eligible default without creating a Run, reserving slots or dispatching."""
+    from nexuspilot_models.errors import ModelProviderError
 
-    return await list_model_directory(
+    from nexuspilot_api.core.config import get_settings
+    from nexuspilot_api.services.model_pool_routing import RouteNeeds, choose_member
+
+    entries = await list_model_directory(
         db_session,
         registry,
         requires_streaming=requires_streaming,
@@ -95,6 +99,16 @@ async def get_models(
         requires_tools=requires_tools,
         requires_vision=requires_vision,
     )
+    if get_settings().default_model_pool:
+        for entry in entries:
+            entry.is_default = False
+            entry.pool_routing = True
+        try:
+            choice = await choose_member(db_session, registry, RouteNeeds(), entries=entries)
+        except ModelProviderError:
+            return entries
+        choice.entry.is_default = True
+    return entries
 
 
 @router.post(

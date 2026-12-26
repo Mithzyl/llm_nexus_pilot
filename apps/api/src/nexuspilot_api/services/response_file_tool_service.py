@@ -31,21 +31,26 @@ from nexuspilot_api.services.tool_context import ToolProgressTracker, allow_tool
 async def has_automatic_file_tools(
     service: ModelInvocationService, payload: ResponsesRequest
 ) -> bool:
-    """Use the shared tool loop for files, web or authenticated memory-enabled chat turns."""
+    """Use the same tool check as default-model admission at execution time."""
+    return await requires_automatic_tools(service.db_session, payload)
+
+
+async def requires_automatic_tools(db, payload: ResponsesRequest) -> bool:
+    """Check file, web and memory tool needs without creating or executing a tool loop."""
     if payload.task_id or not payload.current_user_message_id or payload.tools:
         return False
     from nexuspilot_api.features.memory.models.product_memory import MemoryRunPermission
 
-    memory_permission = await service.db_session.get(MemoryRunPermission, payload.run_id)
+    memory_permission = await db.get(MemoryRunPermission, payload.run_id)
     if memory_permission and memory_permission.allowed:
         return True
     from nexuspilot_api.services.web_tools import web_authorized
 
-    if await web_authorized(service.db_session, payload.run_id):
+    if await web_authorized(db, payload.run_id):
         return True
     return bool(
         await conversation_file_ids(
-            service.db_session,
+            db,
             payload.run_id,
             current_user_message_id=payload.current_user_message_id,
         )
@@ -142,7 +147,7 @@ class ResponseFileToolService:
         return public
 
     async def stream(self, payload: ResponsesRequest) -> AsyncIterator[StreamEvent]:
-        """Continue tools with cancellation and removal of revoked memory text before generation."""
+        """Continue on the actual first target; recheck cancellation and remove revoked memory."""
         deadline = (
             monotonic() + payload.timeout_seconds if payload.timeout_seconds is not None else None
         )
@@ -232,6 +237,10 @@ class ResponseFileToolService:
                     return
                 if response.finish_reason not in {"tool_calls", "stop"}:
                     raise InvalidRequestError("文件工具请求不完整，请重试。")
+                if payload._pool_routed:
+                    payload = payload.model_copy(update={
+                        "provider": response.provider, "model": response.model,
+                    })
                 calls = response.tool_calls
                 if len(calls) > 8 or len({call.id for call in calls}) != len(calls):
                     raise InvalidRequestError("文件工具请求数量或标识不合法。")

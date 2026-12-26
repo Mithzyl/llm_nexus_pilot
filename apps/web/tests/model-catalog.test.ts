@@ -7,6 +7,7 @@ import {
   modelDirectoryToProviderCatalog,
   resolveModelReasoningSelection,
   resolveInitialModelSelection,
+  submissionTarget,
   readModelPreference,
   writeModelPreference,
 } from "../lib/model-catalog";
@@ -19,6 +20,18 @@ const catalog: ProviderCatalog = {
     openai_compatible: [],
   },
 };
+
+/** A catalog preview is not a fixed selection unless the user explicitly chose it. */
+test("sends the logical model only for a routed default, including a matching manual choice", () => {
+  const target = {provider: "deepseek" as const, model: "deepseek-v4-flash"};
+  const routed = {...catalog, platform_default: target, pool_routing: true};
+  const initial = resolveInitialModelSelection(routed);
+  assert.deepEqual(submissionTarget(target.provider, target.model, !!initial.followDefault),
+    {model:"default"});
+  const saved = resolveInitialModelSelection(routed, target);
+  assert.deepEqual(submissionTarget(target.provider, target.model, !!saved.followDefault), target);
+  assert.deepEqual(resolveInitialModelSelection({...catalog, platform_default: target}), target);
+});
 
 // Preference storage must not leak between users or fail model loading on invalid data.
 test("stores model choices per user and tolerates unavailable storage", () => {

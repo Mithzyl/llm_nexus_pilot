@@ -1,8 +1,10 @@
 """Resolve a logical model before admission; the execution layer only sees physical targets."""
 
+from fastapi import HTTPException
 from nexuspilot_models.errors import ModelProviderError
 from sqlalchemy import exists, update
 
+from nexuspilot_api.core.config import get_settings
 from nexuspilot_api.models import (
     LlmAgentWorkflowExecution,
     LlmMessage,
@@ -77,32 +79,73 @@ async def fail_unstarted_turn(db, run_id: str, message_id: str | None) -> None:
 
 
 async def resolve_run_default(
-    db, registry, *, run_id: str | None, message_id: str | None = None, stream: bool = False
+    db,
+    registry,
+    *,
+    run_id: str,
+    message_id: str | None = None,
+    stream: bool = False,
+    needs=None,
+    entry_point: str = "quick",
+    close_on_failure: bool = True,
 ) -> ModelDirectoryEntryRead:
-    """Resolve before admission; only whole-turn callers own a pending Run's failure state."""
+    """Resolve the alias once; only whole-turn callers may close a pending Run on failure."""
     try:
+        if needs is not None and get_settings().default_model_pool:
+            from nexuspilot_api.services.model_pool_routing import admit_run_default
+
+            return await admit_run_default(db, registry, run_id, needs, entry_point)
         target = require_default(await model_directory(db, registry))
         if stream and not target.supports_streaming:
             raise ModelProviderError("unsupported_capability", "Default model cannot stream.")
         return target
-    except ModelProviderError:
-        if run_id:
+    except (ModelProviderError, HTTPException):
+        if close_on_failure:
             await fail_unstarted_turn(db, run_id, message_id)
         raise
 
 
 async def resolve_response_model(db, registry, payload):
-    """Pin a workspace default; task calls cannot terminate their parent turn on rejection."""
+    """Pin a workspace target, accounting for the automatic tools provided by the server."""
     if payload.provider is not None:
         return payload
     whole_turn = payload.current_user_message_id and not payload.task_id and not payload.tools
+    needs = None
+    if get_settings().default_model_pool:
+        from nexuspilot_api.services.model_pool_routing import RouteNeeds, reasoning_requirement
+        from nexuspilot_api.services.response_file_tool_service import requires_automatic_tools
+        from nexuspilot_api.services.tool_context import (
+            estimate_messages_tokens,
+            estimate_text_tokens,
+        )
+
+        if payload.continuation_from_attempt_id:
+            raise ModelProviderError("invalid_request", "Continuation requires its explicit model")
+        input_tokens = (
+            estimate_text_tokens(payload.input)
+            if isinstance(payload.input, str)
+            else estimate_messages_tokens(payload.input)
+        )
+        needs = RouteNeeds(
+            stream=payload.stream,
+            tools=bool(payload.tools) or await requires_automatic_tools(db, payload),
+            structured=payload.output_schema is not None,
+            reasoning=reasoning_requirement(payload.reasoning),
+            context_tokens=input_tokens
+            + estimate_text_tokens(payload.instructions or "")
+            + (payload.max_output_tokens or 1),
+        )
     target = await resolve_run_default(
         db,
         registry,
-        run_id=payload.run_id if whole_turn else None,
+        run_id=payload.run_id,
+        needs=needs,
+        close_on_failure=bool(whole_turn),
         message_id=payload.current_user_message_id,
         stream=payload.stream,
     )
-    return payload.model_copy(
+    resolved = payload.model_copy(
         update={"provider": target.provider, "model": target.model_identifier}
     )
+    resolved._pool_routed = needs is not None
+    return resolved
