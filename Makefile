@@ -23,12 +23,17 @@ task-runtime-build:
 task-runtime-test:
 	NEXUSPILOT_TEST_TASK_RUNTIME=1 apps/api/.venv/bin/pytest -c apps/api/pyproject.toml apps/api/tests/test_task_runtime.py -q
 
+.PHONY: api-tokenizer
+# Prepare the public vocabulary once, outside the temporary directory cleared by macOS.
+api-tokenizer:
+	TIKTOKEN_CACHE_DIR="$(CURDIR)/apps/api/.venv/tiktoken-cache" apps/api/.venv/bin/python -c 'import tiktoken; tiktoken.get_encoding("cl100k_base")'
+
 api-install:
 	python3 -m venv apps/api/.venv
 	apps/api/.venv/bin/python -m pip install -e packages/models
 	apps/api/.venv/bin/python -m pip install -e apps/api
 	apps/api/.venv/bin/python -m pip install -r apps/api/requirements.txt
-	apps/api/.venv/bin/python -c 'import tiktoken; tiktoken.get_encoding("cl100k_base")'
+	$(MAKE) api-tokenizer
 
 api-test:
 	apps/api/.venv/bin/python -m pytest apps/api/tests packages/models/tests

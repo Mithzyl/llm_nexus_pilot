@@ -122,10 +122,11 @@ async def test_collected_stream_interruption_persists_draft_without_completing(
     assert len(detail["attempts"]) == 1
 
 
+@pytest.mark.parametrize("total,idle", [(0.01, 90), (None, 0.01)])
 async def test_platform_stream_deadline_preserves_observed_usage(
-    client, test_database_session_factory,
+    client, test_database_session_factory, total, idle,
 ):
-    """Keep observed counters on deadline expiry while the Run cancellation observer is active."""
+    """Retain counters on idle or overall timeout under the cancellation observer."""
     from types import SimpleNamespace
 
     from test_api import create_test_run
@@ -148,10 +149,13 @@ async def test_platform_stream_deadline_preserves_observed_usage(
             _ = [
                 event
                 async for event in ModelInvocationService._stream_provider_with_deadline(
-                    SimpleNamespace(db_session=db),
+                    SimpleNamespace(
+                        db_session=db,
+                        settings=Settings(_env_file=None, model_idle_timeout_seconds=idle),
+                    ),
                     Stalled(),
                     request,
-                    timeout_seconds=0.01,
+                    timeout_seconds=total,
                     run_id=run["run_id"],
                 )
             ]

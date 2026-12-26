@@ -25,11 +25,9 @@ class StrictContract(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class AgentModelBinding(StrictContract):
-    """Bind one Agent role to an explicit provider/model and structured-output mode."""
+class AgentBindingOptions(StrictContract):
+    """Keep per-role generation limits identical for logical and physical targets."""
 
-    provider: ProviderName
-    model: str = Field(min_length=1, max_length=128)
     structured_output_mode: Literal["native_schema", "prompted_json"] = "native_schema"
     timeout_seconds: int = Field(default=60, ge=1, le=600)
     max_output_tokens: int | None = Field(
@@ -39,8 +37,22 @@ class AgentModelBinding(StrictContract):
     )
 
 
+class AgentModelBinding(AgentBindingOptions):
+    """Bind one Agent role to a concrete provider and model for execution."""
+
+    provider: ProviderName
+    model: str = Field(min_length=1, max_length=128)
+
+
+class DefaultAgentBinding(AgentBindingOptions):
+    """Request the platform target without assuming provider-native JSON Schema support."""
+
+    model: Literal["default"]
+    structured_output_mode: Literal["native_schema", "prompted_json"] = "prompted_json"
+
+
 class AgentWorkflowCreate(StrictContract):
-    """Validate synchronous workflows with explicit model-only or file-read permissions."""
+    """Accept logical targets at admission; saved workflows contain resolved role bindings."""
 
     workflow_name: Literal["model_only", "general_agent"] = "model_only"
     workflow_version: Literal["1.0.0", "1.1.0"] = "1.1.0"
@@ -48,17 +60,20 @@ class AgentWorkflowCreate(StrictContract):
         "model_only_v1"
     )
     idempotency_key: str = Field(min_length=8, max_length=128)
+    model: Literal["default"] | None = Field(
+        default=None, description="Shorthand for general_agent without role_bindings."
+    )
     role_bindings: dict[
         Literal["controller", "planner", "researcher", "reviewer", "verifier"],
-        AgentModelBinding,
-    ]
+        AgentModelBinding | DefaultAgentBinding,
+    ] = Field(default_factory=dict)
     reasoning: ReasoningConfiguration | None = None
     review_policy: Literal["always", "on_verification_failure", "never"] = "always"
     partial_response_policy: Literal["stop", "continue_once"] = "stop"
     application_response_mode: Literal["standard", "caller_processed"] = "standard"
     application_native_tools_enabled: bool = Field(
         default=True,
-        description="Caller processing may explicitly disable native tools and use only its text protocol.",
+        description="Caller processing may disable native tools and use its text protocol only.",
     )
     application_protocol_instructions: str | None = Field(
         default=None, min_length=1, max_length=16000
@@ -82,8 +97,15 @@ class AgentWorkflowCreate(StrictContract):
 
     @model_validator(mode="after")
     def validate_required_role_bindings(self) -> "AgentWorkflowCreate":
-        """Validate role bindings and caller-only tool choices while retaining legacy defaults."""
-        if not self.application_native_tools_enabled and self.application_response_mode != "caller_processed":
+        """Expand the general shorthand to required roles only, preserving explicit contracts."""
+        if self.model is not None and (
+            self.workflow_name != "general_agent" or "role_bindings" in self.model_fields_set
+        ):
+            raise ValueError("Use the general_agent default or explicit role_bindings, not both")
+        if (
+            not self.application_native_tools_enabled
+            and self.application_response_mode != "caller_processed"
+        ):
             raise ValueError("Disabling application native tools requires caller_processed mode")
 
         if self.application_response_mode == "caller_processed":
@@ -102,8 +124,14 @@ class AgentWorkflowCreate(StrictContract):
         if self.workflow_name == "general_agent":
             if self.workflow_version != "1.0.0" or self.execution_profile != "general_tools_v1":
                 raise ValueError("general_agent requires 1.0.0 / general_tools_v1")
-            required = {"controller"} | ({"reviewer"} if self.review_policy != "never" else set())
-            if not required.issubset(self.role_bindings):
+            required = (
+                ("controller",) if self.review_policy == "never" else ("controller", "reviewer")
+            )
+            if "role_bindings" not in self.model_fields_set:
+                self.role_bindings = {
+                    role: DefaultAgentBinding(model="default") for role in required
+                }
+            if not set(required).issubset(self.role_bindings):
                 raise ValueError("General agent requires controller and selected reviewer bindings")
             return self
         if self.execution_profile == "general_tools_v1":

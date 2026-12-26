@@ -72,6 +72,7 @@ async def execute_quick_response(factory, storage, registry, prices, execution_i
 async def _execute_claim(factory, storage, registry, prices, claim):
     """Rebuild completed model/tool boundaries; unknown outcomes never authorize redispatch.
 
+    Only the resolved request may run; the alias marker belongs to admission and replay.
     The final reply and event are committed atomically with terminal Run state.
     """
     execution_id = claim.execution_id
@@ -81,7 +82,11 @@ async def _execute_claim(factory, storage, registry, prices, claim):
         db.info["authorized_user_id"] = row.owner_user_id
         db.info["body_storage"] = storage
         try:
-            payload = ResponsesRequest.model_validate(await read_request(storage, row.request_uri))
+            saved = await read_request(storage, row.request_uri)
+            saved.pop("_requested_model", None)
+            payload = ResponsesRequest.model_validate(saved)
+            if payload.provider is None:
+                raise ValueError("Missing saved provider for quick response")
             payload = payload.model_copy(update={"stream": True})
             invocation = ModelInvocationService(
                 registry=registry, prices=prices, db_session=db, storage=storage

@@ -8,7 +8,6 @@ replaying unknown effects. RabbitMQ delivery remains a separate rollout requirem
 import asyncio
 
 from sqlalchemy import or_, select
-from nexuspilot_api.services.user_interactions import InteractionPending
 
 from nexuspilot_api.features.agent_runtime.schemas.agent_workflows import (
     AgentWorkflowCreate,
@@ -20,15 +19,15 @@ from nexuspilot_api.features.agent_runtime.services.general_agent_orchestrator i
 from nexuspilot_api.features.agent_runtime.services.tool_loop_checkpoint import load_loop_checkpoint
 from nexuspilot_api.features.agent_runtime.services.workflow_execution_service import (
     AgentWorkflowExecutionService,
+    load_execution_workflow,
 )
 from nexuspilot_api.features.agent_runtime.services.workflow_ownership import renew_claim
 from nexuspilot_api.models import (
-    LlmAgentWorkflowExecution,
     LlmAgentWorkflowNodeExecution,
     LlmModelAttempt,
     LlmModelToolCall,
-    LlmRun,
 )
+from nexuspilot_api.services.user_interactions import InteractionPending
 
 
 async def execute_claim(factory, storage, registry, prices, claim):
@@ -39,13 +38,11 @@ async def execute_claim(factory, storage, registry, prices, claim):
     """
 
     async def execute():
-        """Bind persisted ownership and credentials to a separate execution session."""
+        """Restore the Run owner and any matching App identity before private body reads."""
         async with factory() as db:
             db.info["workflow_execution_claim"] = claim
             db.info["body_storage"] = storage
-            workflow = await db.get(LlmAgentWorkflowExecution, claim.workflow_id)
-            run = await db.get(LlmRun, workflow.run_id)
-            db.info["authorized_user_id"] = run.user_id
+            workflow = await load_execution_workflow(db, claim.workflow_id)
             service = AgentWorkflowExecutionService(
                 registry=registry,
                 prices=prices,

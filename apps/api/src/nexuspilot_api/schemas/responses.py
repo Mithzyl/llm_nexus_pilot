@@ -20,7 +20,7 @@ from nexuspilot_api.schemas.context_builds import RuntimeContextSourceReferences
 
 
 class ResponsesRequest(BaseModel):
-    """Accept an OpenAI-Responses-inspired request while retaining explicit provider routing."""
+    """Accept the platform default or an explicit provider/model pair for a workspace response."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -28,8 +28,8 @@ class ResponsesRequest(BaseModel):
     current_user_message_id: str | None = Field(default=None, min_length=1, max_length=36)
     append_input_to_context: bool = False
     task_id: str | None = None
-    provider: ProviderName
-    model: str = Field(min_length=1, max_length=128)
+    provider: ProviderName | None = None
+    model: str = Field(default="default", min_length=1, max_length=128)
     input: str | list[Message]
     instructions: str | None = Field(default=None, max_length=100_000)
     context_source_references: RuntimeContextSourceReferences = Field(
@@ -49,7 +49,7 @@ class ResponsesRequest(BaseModel):
     )
     timeout_seconds: float | None = Field(
         default=60, ge=1, le=600,
-        description="Null disables the overall generation deadline; cancellation remains active.",
+        description="Null disables the overall deadline, not idle protection or cancellation.",
     )
     metadata: dict[str, str] = Field(default_factory=dict)
     idempotency_key: str | None = Field(default=None, min_length=8, max_length=128)
@@ -70,8 +70,13 @@ class ResponsesRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_input(self) -> "ResponsesRequest":
-        """Reject empty inputs, conflicting outputs, and unanchored Context references."""
+        """Reject ambiguous targets, empty inputs, conflicting outputs and unanchored context."""
 
+        # An explicit pair may legitimately reference a gateway model named "default".
+        if (self.provider is None and self.model != "default") or (
+            self.provider is not None and "model" not in self.model_fields_set
+        ):
+            raise ValueError("Use default without a provider or specify a provider/model pair")
         if isinstance(self.input, str) and not self.input.strip():
             raise ValueError("input cannot be empty")
         if isinstance(self.input, list) and not self.input:
@@ -88,8 +93,10 @@ class ResponsesRequest(BaseModel):
         return self
 
     def to_model_request(self) -> ModelRequest:
-        """Convert the HTTP facade request into the provider-neutral domain contract."""
+        """Convert only an already resolved request into the provider-neutral domain contract."""
 
+        if self.provider is None:
+            raise ValueError("Resolve the platform default before invoking a model")
         messages = (
             [Message(role=MessageRole.USER, content=self.input)]
             if isinstance(self.input, str)

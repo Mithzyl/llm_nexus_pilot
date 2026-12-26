@@ -7,9 +7,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from nexuspilot_api.core.errors import ResourceConflictError, ResourceNotFoundError
 from nexuspilot_api.features.agent_runtime.schemas.agent_workflows import (
+    AgentModelBinding,
     AgentWorkflowCreate,
     AgentWorkflowResultRead,
     AgentWorkflowSummaryRead,
+    DefaultAgentBinding,
     WorkflowErrorRead,
 )
 from nexuspilot_api.features.agent_runtime.services.general_agent_orchestrator import (
@@ -32,11 +34,49 @@ from nexuspilot_api.features.agent_runtime.services.workflow_query_service impor
     get_workflow_summary,
 )
 from nexuspilot_api.infrastructure.object_storage import ObjectStorage
-from nexuspilot_api.models import AgentWorkflowStatus, LlmAgentWorkflowExecution
+from nexuspilot_api.models import AgentWorkflowStatus, LlmAgentWorkflowExecution, LlmRun
 from nexuspilot_api.services.conversation_file_service import conversation_file_ids
+from nexuspilot_api.services.default_model import model_name, resolve_run_default
 from nexuspilot_api.services.model_reasoning_policy_service import (
     resolve_registered_model_reasoning_configuration,
 )
+
+
+async def load_execution_workflow(db, workflow_id: str) -> LlmAgentWorkflowExecution:
+    """Restore ownership from persisted metadata before loading private request bodies.
+
+    A fresh stream or Worker session has no HTTP identity. Bind only the exact Run
+    and matching principal, never a caller's App header. This does not grant active
+    access: the tool loader and attempt admission still recheck revocation.
+    """
+    from nexuspilot_api.features.identity.models.applications import (
+        ApplicationUserMapping,
+        RunApplicationContext,
+    )
+
+    row = (await db.execute(
+        select(
+            LlmRun.user_id, RunApplicationContext.mapping_id,
+            ApplicationUserMapping.pilot_principal_id,
+        )
+        .select_from(LlmAgentWorkflowExecution)
+        .join(LlmRun, LlmRun.run_id == LlmAgentWorkflowExecution.run_id)
+        .outerjoin(RunApplicationContext, RunApplicationContext.run_id == LlmRun.run_id)
+        .outerjoin(
+            ApplicationUserMapping,
+            ApplicationUserMapping.mapping_id == RunApplicationContext.mapping_id,
+        )
+        .where(LlmAgentWorkflowExecution.workflow_execution_id == workflow_id)
+    )).one_or_none()
+    if row is None or (row.mapping_id is not None and row.pilot_principal_id != row.user_id):
+        raise ResourceNotFoundError("Agent Workflow")
+    db.info["authorized_user_id"] = row.user_id
+    if row.mapping_id is not None:
+        db.info["authorized_application_mapping_id"] = row.mapping_id
+    workflow = await db.get(LlmAgentWorkflowExecution, workflow_id)
+    if workflow is None:
+        raise ResourceNotFoundError("Agent Workflow")
+    return workflow
 
 
 class AgentWorkflowExecutionService:
@@ -97,7 +137,7 @@ class AgentWorkflowExecutionService:
         *,
         event_sink: EventSink | None = None,
     ) -> tuple[LlmAgentWorkflowExecution, bool]:
-        """Derive legacy attachment policy without replacing an explicitly selected general loop."""
+        """Derive attachment permissions and defer model resolution until after replay checks."""
 
         existing = await self.db_session.scalar(
             select(LlmAgentWorkflowExecution).where(
@@ -120,8 +160,28 @@ class AgentWorkflowExecutionService:
         return await self.workflow_state.create_workflow(
             run_id,
             payload,
-            validate_new_workflow=lambda: self._validate_reasoning_bindings(payload),
+            validate_new_workflow=lambda: self._prepare_bindings(run_id, payload),
         )
+
+    async def _prepare_bindings(
+        self, run_id: str, payload: AgentWorkflowCreate
+    ) -> AgentWorkflowCreate:
+        """Resolve all logical roles once, without changing explicitly chosen roles or budgets."""
+        from nexuspilot_api.features.identity.services.application_usage import pin_workflow_default
+
+        roles = dict(payload.role_bindings)
+        defaults = {k: v for k, v in roles.items() if isinstance(v, DefaultAgentBinding)}
+        if defaults:
+            target = await resolve_run_default(self.db_session, self.registry, run_id=run_id)
+            await pin_workflow_default(self.db_session, run_id, model_name(target))
+            for role, binding in defaults.items():
+                roles[role] = AgentModelBinding(
+                    provider=target.provider, model=target.model_identifier,
+                    **binding.model_dump(exclude={"model"}),
+                )
+            payload = payload.model_copy(update={"role_bindings": roles, "model": None})
+        await self._validate_reasoning_bindings(payload)
+        return payload
 
     async def _validate_reasoning_bindings(self, payload: AgentWorkflowCreate) -> None:
         """Require every supplied Agent role model to resolve the shared reasoning choice."""
@@ -165,15 +225,10 @@ class AgentWorkflowExecutionService:
         *,
         event_sink: EventSink,
     ) -> AgentWorkflowResultRead:
-        """Execute work in its own session, independently of the observing response body."""
+        """Restore the saved principal before executing independently of the stream observer."""
 
         async with self.db_session_factory() as db_session:
-            workflow = await db_session.get(
-                LlmAgentWorkflowExecution,
-                workflow_execution_id,
-            )
-            if workflow is None:
-                raise ResourceNotFoundError("Agent Workflow")
+            workflow = await load_execution_workflow(db_session, workflow_execution_id)
             workflow_orchestrator = self._create_workflow_orchestrator(
                 db_session,
                 workflow_name=workflow.workflow_name,

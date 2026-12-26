@@ -15,6 +15,7 @@ from nexuspilot_api.features.identity.models.platform_access import (
 from nexuspilot_api.models import LlmModelAttempt
 from nexuspilot_api.models.base import utc_now
 from nexuspilot_api.models.enums import AttemptStatus
+from nexuspilot_api.services.default_model import DEFAULT_MODEL
 
 
 async def locked_policy(db, app_id):
@@ -109,8 +110,22 @@ async def application_usage(db, app_id):
     return {"application_id": app_id, **totals, "keys": [dict(row) for row in rows]}
 
 
+def pin_default_grant(access: RunApiAccess, target: str) -> None:
+    """Narrow a logical Run grant once; a saved pair never grants direct name selection.
+
+    Only the server's alias resolver calls this, before committing the request or workflow.
+    Existing physical allowlists are never expanded by an alias.
+    """
+    if access.models == [DEFAULT_MODEL]:
+        access.models = [DEFAULT_MODEL, target]
+
+
 def require_model_grant(access, policy, model):
-    """A policy may withdraw a model but cannot add one to an active Run."""
+    """Check the actual target against both the saved Run scope and current authorization."""
+    if policy and policy.models == [DEFAULT_MODEL]:
+        if access.models != [DEFAULT_MODEL, model]:
+            raise HTTPException(403, "Model not approved for this application")
+        return
     if (
         (access.models is not None and model not in access.models)
         or (policy and model not in policy.models)
@@ -129,7 +144,19 @@ async def check_workflow_models(db, run_id, body):
     if isinstance(bindings, dict):
         for item in bindings.values():
             if isinstance(item, dict) and item.get("model") and item.get("provider"):
+                if access.models and DEFAULT_MODEL in access.models:
+                    raise HTTPException(403, "Explicit models not approved for this application")
                 require_model_grant(access, policy, f"{item['provider']}/{item['model']}")
+
+
+async def pin_workflow_default(db, run_id: str, target: str) -> None:
+    """Bind a newly admitted App workflow to one real model under its existing Run lock."""
+    access = await db.get(RunApiAccess, run_id, populate_existing=True)
+    if not access or not access.application_id:
+        return
+    policy = await locked_policy(db, access.application_id)
+    pin_default_grant(access, target)
+    require_model_grant(access, policy, target)
 
 
 async def reserve_attempt(db, attempt, request):

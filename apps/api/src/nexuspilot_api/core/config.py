@@ -55,6 +55,10 @@ class Settings(BaseSettings):
     project_workspace_root: str | None = None
     user_file_quota_bytes: int = Field(default=500 * 1024 * 1024, ge=1)
     user_file_count_limit: int = Field(default=500, ge=1, le=500)
+    default_model: str | None = Field(
+        default=None, pattern=r"^[a-z][a-z0-9_]{0,63}/[^\s]{1,128}$"
+    )
+    model_idle_timeout_seconds: float = Field(default=90, gt=0, le=600, allow_inf_nan=False)
     model_max_retries: int = Field(default=2, ge=0, le=5)
     model_retry_backoff_seconds: float = Field(default=0.1, ge=0, le=10)
     model_pricing_json: str = "{}"

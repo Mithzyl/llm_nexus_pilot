@@ -13,6 +13,23 @@ const EMPTY_CATALOG: ProviderCatalog = {
   reasoning_capabilities_by_provider_model: {},
 };
 
+// An unavailable platform target leaves other explicit choices reachable, never preselected.
+test("offers manual selection when only the default is offline", () => {
+  const markup = renderToStaticMarkup(
+    createElement(ModelPicker, {
+      catalog: {
+        providers: ["deepseek"], models_by_provider: { deepseek: ["other"] },
+        platform_default: null,
+      },
+      selectedProvider: "",
+      selectedModel: "",
+      onChange: () => undefined,
+    }),
+  );
+  assert.match(markup, /默认模型不可用/);
+  assert.doesNotMatch(markup, /disabled=""/);
+});
+
 test("distinguishes a provider catalog failure from an active load", () => {
   const loadingMarkup = renderToStaticMarkup(
     createElement(ModelPicker, {

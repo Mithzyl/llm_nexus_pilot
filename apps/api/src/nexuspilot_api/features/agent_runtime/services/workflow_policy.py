@@ -41,9 +41,9 @@ def serialize_agent_generated_json(value: Any) -> str:
 
 
 def hash_workflow_request(payload: AgentWorkflowCreate) -> str:
-    """Preserve default request identities and bind explicit native-tool opt-outs to their workflow."""
+    """Compare expanded role choices, not the optional shorthand; preserve legacy identities."""
 
-    canonical_payload = payload.model_dump(mode="json", exclude={"stream"})
+    canonical_payload = payload.model_dump(mode="json", exclude={"stream", "model"})
     if payload.application_native_tools_enabled:
         canonical_payload.pop("application_native_tools_enabled", None)
     # Default stop preserves request identities created before continuation existed.

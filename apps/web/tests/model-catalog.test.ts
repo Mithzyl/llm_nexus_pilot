@@ -118,6 +118,18 @@ test("builds selectable provider options only from stable available model record
     catalog_version: null,
   };
 
+  // Platform choice outranks catalog order, but never an explicit, available user preference.
+  const preferred = { provider: baseEntry.provider, model: baseEntry.model_identifier };
+  const platform = { ...baseEntry, model_identifier: "another-model", is_default: true };
+  const ordered = modelDirectoryToProviderCatalog([{ ...baseEntry, is_default: false }, platform]);
+  assert.deepEqual(resolveInitialModelSelection(ordered), {
+    provider: platform.provider, model: platform.model_identifier,
+  });
+  assert.deepEqual(resolveInitialModelSelection(ordered, preferred), preferred);
+  const offline = modelDirectoryToProviderCatalog([baseEntry, { ...unavailableEntry, is_default: true }]);
+  assert.deepEqual(resolveInitialModelSelection(offline), { provider: "", model: "" });
+  assert.deepEqual(resolveInitialModelSelection(offline, preferred), preferred);
+
   assert.deepEqual(modelDirectoryToProviderCatalog([baseEntry, unavailableEntry]), {
     providers: ["deepseek"],
     models_by_provider: { deepseek: ["deepseek-v4-flash"] },

@@ -27,7 +27,7 @@ class ChatInput(BaseModel):
     """Accept caller-provided text history only; never load workspace sessions by ID."""
 
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
-    model: str = Field(min_length=1, max_length=193)
+    model: str = Field(default="default", min_length=1, max_length=193)
     messages: list[TextMessage] = Field(min_length=1, max_length=500)
     stream: bool = Field(False, strict=True)
     stream_options: StreamOptions | None = None

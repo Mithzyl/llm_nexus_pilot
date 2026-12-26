@@ -8,10 +8,15 @@ from time import time
 from anyio import CancelScope
 from fastapi import HTTPException
 from nexuspilot_models.contracts import StreamEventType
+from nexuspilot_models.errors import ModelProviderError
 from sqlalchemy import update
 
 from nexuspilot_api.features.identity.models.platform_access import ApplicationAccessPolicy
-from nexuspilot_api.features.identity.services.application_usage import bind_access
+from nexuspilot_api.features.identity.services.application_usage import (
+    bind_access,
+    pin_default_grant,
+    require_model_grant,
+)
 from nexuspilot_api.features.memory.services.standard_generation import (
     proposal_request,
     standard_suggestions,
@@ -21,48 +26,55 @@ from nexuspilot_api.models.base import utc_now
 from nexuspilot_api.models.enums import RunStatus
 from nexuspilot_api.schemas.responses import ResponsesResult
 from nexuspilot_api.services.application_tools import public_capabilities
-from nexuspilot_api.services.prompt_catalog_service import list_model_directory
+from nexuspilot_api.services.default_model import (
+    CHAT_ALIASES,
+    DEFAULT_MODEL,
+    MEMORY_ALIAS,
+    model_directory,
+    model_name,
+    require_default,
+)
 
 
-async def available_models(db, registry, identity):
-    """Use only an enabled registration with a live provider and an allowed capability snapshot."""
-    entries = await list_model_directory(
-        db,
-        registry,
-        requires_streaming=False,
-        requires_structured_output=False,
-        requires_tools=False,
-        requires_vision=False,
-    )
+async def available_models(db, registry, identity, *, requested=None):
+    """Filter physical names and the one platform target independently of App list order.
+
+    Listing hides unavailable aliases. An actual alias request must distinguish an outage
+    from a denied legacy grant or a capability the application does not have.
+    """
+    entries = await model_directory(db, registry)
     models = {
-        f"{item.provider.value}/{item.model_identifier}": item
+        model_name(item): item
         for item in entries
-        if item.selectable
+        if item.selectable and (identity.models is None or model_name(item) in identity.models)
     }
-    if identity.models is not None:
-        models = {name: models[name] for name in identity.models if name in models}
-    if models:
-        default = next(iter(models.values()))
-        models["nexus-chat"] = default
-        policy = (
-            await db.get(ApplicationAccessPolicy, identity.application_id, populate_existing=True)
-            if identity.application_id
-            else None
-        )
-        if (
-            not identity.application_id or (policy and policy.public_ai_enabled)
-        ) and "memory.generate" in public_capabilities("standard"):
-            models["nexus-memory"] = default
+    policy = (
+        await db.get(ApplicationAccessPolicy, identity.application_id, populate_existing=True)
+        if identity.application_id
+        else None
+    )
+    aliases = list(CHAT_ALIASES)
+    if (
+        not identity.application_id or (policy and policy.public_ai_enabled)
+    ) and "memory.generate" in public_capabilities("standard"):
+        aliases.append(MEMORY_ALIAS)
+    if requested in aliases or any(m.is_default and m.selectable for m in entries):
+        default = require_default(entries)
+        if identity.models == (DEFAULT_MODEL,) or model_name(default) in models:
+            models.update(dict.fromkeys(aliases, default))
+        elif requested in aliases:
+            raise HTTPException(403, "Default model not approved")
     return models
 
 
 async def new_request(service, identity, body):
     """Persist an isolated request without native prompts, external mapping or workspace tools."""
     db = service.db_session
-    route = (await available_models(db, service.registry, identity)).get(body.model)
+    routes = await available_models(db, service.registry, identity, requested=body.model)
+    route = routes.get(body.model)
     if not route:
         raise HTTPException(404, "Unavailable model")
-    suggestions = body.model == "nexus-memory"
+    suggestions = body.model == MEMORY_ALIAS
     if body.stream and (suggestions or not route.supports_streaming):
         raise HTTPException(400, "Streaming unavailable")
     run = LlmRun(
@@ -78,9 +90,14 @@ async def new_request(service, identity, body):
     if suggestions:
         capability = public_capabilities("standard")["memory.generate"]
         versions[capability.name] = capability.version
-    await bind_access(
+    access = await bind_access(
         db, run, interface="standard", application_id=identity.application_id, versions=versions
     )
+    if identity.application_id:
+        if body.model in CHAT_ALIASES or suggestions:
+            pin_default_grant(access, model_name(route))
+        policy = await db.get(ApplicationAccessPolicy, identity.application_id)
+        require_model_grant(access, policy, model_name(route))
     payload = body.to_invocation(run.run_id, route)
     if suggestions:
         payload = proposal_request(payload)
@@ -133,7 +150,7 @@ async def complete(service, payload, body):
     """Commit normalized results using the existing provider and audit service."""
     status = RunStatus.FAILED
     try:
-        suggesting = body.model == "nexus-memory"
+        suggesting = body.model == MEMORY_ALIAS
         result = await service.generate(
             payload, request_type="standard_memory" if suggesting else "standard_chat"
         )
@@ -183,7 +200,7 @@ async def stream_completion(service, payload, body, factory):
 
 
 async def _stream_frames(service, payload, body):
-    """Delay HTTP success until public text exists and never append DONE to failed streams."""
+    """Keep timeout identity on either side of the first text frame without exposing details."""
     base = envelope(body, payload)
     sent = ""
     status = RunStatus.FAILED
@@ -204,7 +221,10 @@ async def _stream_frames(service, payload, body):
                             yield chunk({"role": "assistant"})
                         sent += delta
                         yield chunk({"content": delta})
-                elif entry.type in {StreamEventType.FAILED, StreamEventType.TOOL_CALL_DELTA}:
+                elif entry.type == StreamEventType.FAILED:
+                    kind = entry.data.get("error", {}).get("type", "provider_stream_failed")
+                    raise ModelProviderError(kind, "Model stream failed")
+                elif entry.type == StreamEventType.TOOL_CALL_DELTA:
                     raise HTTPException(502, "Model stream failed")
                 elif entry.type == StreamEventType.COMPLETED:
                     result = ResponsesResult.model_validate(entry.data["response"])

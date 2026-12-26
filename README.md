@@ -101,11 +101,16 @@ make api-migrate
 make api-run
 ```
 
-`make api-install` 同时安装 Token 分词依赖并预缓存 `cl100k_base` 公开词表；首次准备需网络，正常编码不调用模型。API Docker 镜像在构建期完成相同缓存。升级已有本地环境时也需执行依赖安装与预缓存，不能只更新 Python 源码。输入 Token 为跨供应商估算，实际计费以 Provider usage 为准。
+`make api-install` 同时安装 Token 分词依赖并预缓存 `cl100k_base` 公开词表到
+`apps/api/.venv/tiktoken-cache`。已有虚拟环境可单独运行 `make api-tokenizer` 准备词表。
+首次准备需要访问静态词表，不调用模型；API Docker 镜像在构建期预缓存。服务运行时优先尊重已有
+`TIKTOKEN_CACHE_DIR` / `DATA_GYM_CACHE_DIR`。如使用自定义目录，在启动 API、Worker 前向该目录预缓存。
+缺失或损坏时模型请求不会同步下载词表，标准接口返回 `503 tokenizer_unavailable`。
+输入 Token 为跨供应商估算，实际计费以 Provider usage 为准。
 
 新版 Web 的轮次保存重试需要迁移 `20260912_0021`（新增 `llm_conversation_turns`，不修改旧消息字段）。先完成迁移再启动新版前端；不要只更新前端而保留旧数据库。完整轮次重试语义见[Session 与 Message](docs/implementation/phase-1-foundation.md#session-与-message)。
 
-文件上传及新对话正文保存均需启动MinIO；当前迁移链最新版本为 `20261223_0053`，包含正文对象引用、提交身份/执行所有权、项目文件、类型化记忆及版本/共享、用户指令、账号关联和 App 接入策略等结构。备份并确认目标库后执行 `make api-migrate`，再重启 API 和 Worker；2026-11-01服务器已备份升级至0050，其他环境仍须独立核对。PDF/Office还需按[执行器启动说明](docs/implementation/phase-7-tool-runtime-plan.md#office-执行器启动与权限)构建、检查镜像并启动执行器；未配置时明确拒绝PDF/Office，不会自动安装依赖。
+文件上传及新对话正文保存均需启动MinIO；当前迁移链最新版本为 `20261223_0054`，包含正文对象引用、提交身份/执行所有权、项目文件、类型化记忆及版本/共享、用户指令、账号关联、App 接入策略和应用成员等结构。备份并确认目标库后执行 `make api-migrate`，再重启 API 和 Worker；2026-11-01服务器已备份升级至0050，其他环境仍须独立核对。PDF/Office还需按[执行器启动说明](docs/implementation/phase-7-tool-runtime-plan.md#office-执行器启动与权限)构建、检查镜像并启动执行器；未配置时明确拒绝PDF/Office，不会自动安装依赖。
 
 #### 历史对话正文迁移与恢复
 
@@ -201,8 +206,17 @@ Responses路径尚未接入；本地PA联调角色已按用户要求切换为ope
 ### 标准 AI 与应用接入
 
 标准客户端使用 Nexus 的 `/v1` 作为 Base URL，发送个人 Key 或正式 App 接入 Key（Bearer），
-从 `GET /v1/models` 选择模型，经 `POST /v1/chat/completions` 提交文本。
-`nexus-chat` 支持普通及流式回复，`nexus-memory` 仅返回非流式记忆建议，不保存为长期记忆。
+从 `GET /v1/models` 查看可用入口，经 `POST /v1/chat/completions` 提交文本。
+推荐 `{"model":"default","messages":[{"role":"user","content":"你好"}]}`。省略模型或使用旧名
+`nexus-chat` 指向同一模型，`nexus-memory` 仅返回非流式记忆建议，不保存为长期记忆。
+新 App 登记可不填供应商；旧的显式模型限制保留，不能借别名绕过。工作台快速回复和通用 Agent
+也支持默认目标；具体用法见[统一默认模型](docs/implementation/phase-2-llm-core-capabilities.md#统一默认模型与无进展超时)。
+
+在 API 和 Worker 共用的服务端配置中，可设置 `NEXUSPILOT_DEFAULT_MODEL=provider/model`（替换成已登记的实际值）。
+未指定时按启用模型的 `sort_order`、供应商名、模型标识升序确定唯一目标。该目标不可用时明确失败，
+不会静默切换供应商。`NEXUSPILOT_MODEL_IDLE_TIMEOUT_SECONDS` 默认 90 秒，只限制无有效进展的等待；
+已有更短期限继续生效。更改配置后重启 API 和 Worker，已接收的后台请求不会改选模型。
+本次没有新迁移；更新时先保证 Worker 能读取新请求，再让 API 接收默认入口任务。
 见[标准接口与限制](docs/implementation/phase-2-llm-core-capabilities.md#标准-ai-接口)。
 
 App 服务端可按[内部签发与限额](docs/implementation/phase-5-platform-identity-credentials.md#受控管理操作)

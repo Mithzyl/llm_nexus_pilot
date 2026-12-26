@@ -1,5 +1,28 @@
 # Personal Assistant 与 NexusPilot 本地接口及验收
 
+## 可选：使用 Nexus 默认模型（2026-12-26）
+
+本节只说明 Nexus 新增的兼容入口，不代表 Assistant 已切换。原来包含 `role_bindings` 的调用继续有效。
+如后续决定移除应用侧供应商配置，可在原 `POST /api/v1/app/runs/{run_id}/agent-workflows`
+创建体中省略整个 `role_bindings`，使用 `"model":"default"`（也可省略）。例如：
+
+```json
+{
+  "workflow_name": "general_agent",
+  "workflow_version": "1.0.0",
+  "execution_profile": "general_tools_v1",
+  "idempotency_key": "app-turn-example-001",
+  "review_policy": "always",
+  "model": "default"
+}
+```
+
+实际调用每次使用稳定且唯一的提交编号。已有正文回调、原生工具开关、输出格式及审核策略照旧传入。
+需要逐角色预算时可保留角色列表，绑定内用 `{"model":"default","timeout_seconds":60}`，不另传顶层模型。
+平台默认目标不在旧授权范围内会拒绝；先核对权限和旧客户端再迁移，不要提前关闭旧显式模型访问。
+目标不可用时可能在接收工作流前返回 503；此时没有工作流编号可供轮询。已接收的工作流以原结果、
+事件及取消接口为准，不因超时重新创建相同业务请求。详见[阶段 2](phase-2-llm-core-capabilities.md#统一默认模型与无进展超时)。
+
 ## 应用独立存储与 Nexus 能力组合（2026-12-23）
 
 下文应用记忆管理、自动共享与诊断 memory_write 仅针对 **Nexus 托管** 的记录。调用方独立管理

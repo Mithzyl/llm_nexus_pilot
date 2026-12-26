@@ -9,6 +9,7 @@ from fastapi.responses import StreamingResponse
 from nexuspilot_api.core.dependencies import ModelInvocationServiceDependency
 from nexuspilot_api.infrastructure.database import get_database_session_factory
 from nexuspilot_api.schemas.responses import ResponsesRequest, ResponsesResult
+from nexuspilot_api.services.default_model import resolve_response_model
 from nexuspilot_api.services.response_run_lifecycle import ConversationResponseService
 
 router = APIRouter(tags=["responses"])
@@ -20,7 +21,7 @@ async def post_response(
     service: ModelInvocationServiceDependency,
     factory: Annotated[Any, Depends(get_database_session_factory)] = None,
 ) -> ResponsesResult | StreamingResponse:
-    """Execute whole conversation turns with durable terminal state and automatic file tools."""
+    """Pin the default before inline execution or on first durable admission, never on replay."""
 
     if (
         getattr(getattr(service, "settings", None), "workflow_execution_backend", None) == "worker"
@@ -34,7 +35,9 @@ async def post_response(
         from nexuspilot_api.services.quick_response_submission import accept_quick_response
 
         owner = service.db_session.info.get("authorized_user_id")
-        accepted = await accept_quick_response(service.db_session, service.storage, owner, payload)
+        accepted = await accept_quick_response(
+            service.db_session, service.storage, owner, payload, registry=service.registry
+        )
 
         async def durable_events():
             """Deliver saved events; closing this HTTP iterator never stops the Worker."""
@@ -50,6 +53,7 @@ async def post_response(
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
+    payload = await resolve_response_model(service.db_session, service.registry, payload)
     service = ConversationResponseService(service)
     if not payload.stream:
         return await service.generate(payload)

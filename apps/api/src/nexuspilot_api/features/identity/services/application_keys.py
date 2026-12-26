@@ -17,21 +17,30 @@ from nexuspilot_api.models import User
 from nexuspilot_api.models.base import new_id, utc_now
 from nexuspilot_api.schemas.base import ApiModel
 from nexuspilot_api.services.application_tools import application_tool_configurations
+from nexuspilot_api.services.default_model import DEFAULT_MODEL
 
 
 class AccessPolicyInput(BaseModel):
     """Replace the application-wide limits, never the registered outbound connection."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    models: list[Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}/[^\s]{1,128}$")]] = Field(
-        min_length=1, max_length=100
-    )
+    models: list[
+        Annotated[str, Field(pattern=r"^(default|[a-z][a-z0-9_]{0,63}/[^\s]{1,128})$")]
+    ] = Field(default_factory=lambda: [DEFAULT_MODEL], min_length=1, max_length=100)
     token_limit: int | None = Field(None, gt=0, le=10**15, strict=True)
     requests_per_minute: int | None = Field(None, ge=1, le=1000000, strict=True)
     legacy_enabled: bool | None = Field(None, strict=True)
     delegated_interfaces: list[Literal["standard", "ecosystem"]] | None = Field(None, max_length=2)
     public_ai_enabled: bool = Field(True, strict=True)
     is_enabled: bool = Field(True, strict=True)
+
+    @field_validator("models")
+    @classmethod
+    def separate_default_from_explicit_grants(cls, names: list[str]) -> list[str]:
+        """Only the platform selects a default; legacy lists limit explicit model access."""
+        if DEFAULT_MODEL in names and names != [DEFAULT_MODEL]:
+            raise ValueError("Use either default or a list of qualified models")
+        return names
 
 
 class AppKeyInput(BaseModel):
@@ -77,7 +86,7 @@ def delegated_interfaces(policy: ApplicationAccessPolicy) -> list[str]:
 
 
 async def configure_access(db, app_id, payload):
-    """Create one service-only resource owner, retaining historical mappings across policy edits."""
+    """Keep old model restrictions on omission; new applications need no vendor configuration."""
     from sqlalchemy.exc import IntegrityError
 
     if app_id in {"native", "global"}:
@@ -110,7 +119,8 @@ async def configure_access(db, app_id, payload):
             policy.delegated_interfaces = sorted(set(payload.delegated_interfaces))
         app.is_enabled = payload.is_enabled
         policy.public_ai_enabled = payload.public_ai_enabled
-        policy.models = list(dict.fromkeys(payload.models))
+        if policy.version == 0 or "models" in payload.model_fields_set:
+            policy.models = list(dict.fromkeys(payload.models))
         policy.requests_per_minute = payload.requests_per_minute
         policy.token_limit = payload.token_limit
         policy.version += 1

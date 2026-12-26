@@ -130,13 +130,14 @@ class WorkflowExecutionStateService:
         run_id: str,
         payload: AgentWorkflowCreate,
         *,
-        validate_new_workflow: Callable[[], Awaitable[None]] | None = None,
+        validate_new_workflow: Callable[[], Awaitable[AgentWorkflowCreate]] | None = None,
     ) -> tuple[LlmAgentWorkflowExecution, bool]:
         """Validate Run state and atomically create or replay one workflow fact.
 
         The optional validator runs only for a genuinely new workflow, after Run
         and idempotency checks but before any workflow, event, or billable fact is
-        written. Replays therefore retain their original validated configuration.
+        written. It returns the physical execution request, while idempotency continues
+        to compare the logical request. Replays never require an available default.
         """
 
         self.workflow_definitions.require_definition(
@@ -178,7 +179,7 @@ class WorkflowExecutionStateService:
                 f"Cannot start an Agent workflow for run in {run.status.value} status"
             )
         if validate_new_workflow is not None:
-            await validate_new_workflow()
+            payload = await validate_new_workflow()
         if payload.application_response_mode == "caller_processed":
             from nexuspilot_api.models import ApplicationResponseBinding
             from nexuspilot_api.services.application_body_processing import (
@@ -220,7 +221,7 @@ class WorkflowExecutionStateService:
                 role: binding.model_dump(mode="json")
                 for role, binding in payload.role_bindings.items()
             },
-            request_json=payload.model_dump(mode="json", exclude={"stream"}),
+            request_json=payload.model_dump(mode="json", exclude={"stream", "model"}),
             review_policy=payload.review_policy,
             idempotency_key=payload.idempotency_key,
             request_hash=request_hash,

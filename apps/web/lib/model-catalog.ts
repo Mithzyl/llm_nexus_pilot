@@ -11,7 +11,7 @@ export type ModelSelection = {
   model: string;
 };
 
-/** Convert selectable stable model records into the existing picker projection. */
+/** Project selectable models while distinguishing an unavailable default from a legacy server. */
 export function modelDirectoryToProviderCatalog(
   entries: ModelDirectoryEntry[],
 ): ProviderCatalog {
@@ -47,7 +47,12 @@ export function modelDirectoryToProviderCatalog(
       };
     }
   }
+  const target = entries.find(entry => entry.is_default && entry.selectable);
+  const hasDefaultContract = entries.some(entry => entry.is_default !== undefined);
   return {
+    ...(hasDefaultContract ? {
+      platform_default: target ? { provider: target.provider, model: target.model_identifier } : null,
+    } : {}),
     providers,
     models_by_provider: modelsByProvider,
     reasoning_capabilities_by_provider_model: reasoningByProviderModel,
@@ -68,10 +73,13 @@ export function resolveModelReasoningSelection(
   return policy.default_enabled ? policy.default_effort : "disabled";
 }
 
-/** Prefer the user's available model, otherwise select the first model in the current catalog. */
+/** Prefer a saved choice over the platform default; only legacy catalogs use first available. */
 export function resolveInitialModelSelection(catalog: ProviderCatalog, preferred?: ModelSelection | null): ModelSelection {
   if (preferred?.provider && catalog.models_by_provider[preferred.provider]?.includes(preferred.model)) {
     return preferred;
+  }
+  if (catalog.platform_default !== undefined) {
+    return catalog.platform_default ?? { provider: "", model: "" };
   }
   for (const provider of catalog.providers) {
     const firstConfiguredModel = catalog.models_by_provider[provider]?.[0];

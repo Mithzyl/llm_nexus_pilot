@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import json
 from collections.abc import AsyncIterator
-from contextlib import nullcontext
+from contextlib import aclosing, nullcontext
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -141,6 +141,45 @@ def response_from_stream_completion(event: StreamEvent) -> ModelResponse:
     return response
 
 
+def advances_model_output(event: StreamEvent) -> bool:
+    """Recognize generated data, not transport heartbeats, empty deltas or billing updates."""
+    if event.type == StreamEventType.TOOL_CALL_DELTA:
+        return bool(event.data.get("arguments_delta")) or isinstance(
+            event.data.get("arguments"), dict
+        )
+    return event.type in {
+        StreamEventType.TEXT_DELTA,
+        StreamEventType.REASONING_RAW_DELTA,
+        StreamEventType.REASONING_SUMMARY_DELTA,
+    } and bool(event.data.get("delta"))
+
+
+async def bounded_provider_stream(
+    events: AsyncIterator[StreamEvent], idle_seconds: float
+) -> AsyncIterator[StreamEvent]:
+    """Budget only time waiting on the adapter, excluding persistence and client backpressure.
+
+    Repeated non-output frames spend the same allowance. Keep the caller's overall
+    deadline and explicit cancellation independent of this per-progress timeout.
+    """
+    loop = asyncio.get_running_loop()
+    remaining = idle_seconds
+    async with aclosing(events):
+        while True:
+            if remaining <= 0:
+                raise TimeoutError("No provider output")
+            started = loop.time()
+            async with asyncio.timeout(remaining):
+                event = await anext(events, None)
+            if event is None:
+                return
+            if advances_model_output(event):
+                remaining = idle_seconds
+            else:
+                remaining -= loop.time() - started
+            yield event
+
+
 class ModelInvocationService:
     """Execute a routed model request while keeping MySQL as the source of execution truth."""
 
@@ -185,7 +224,7 @@ class ModelInvocationService:
         Effective messages/options and explicitly supplied runtime source paths are
         stored in the private request audit; arbitrary HTTP input cannot set those paths.
         Workflow-only deferred JSON validation preserves generation usage before node repair.
-        Text callbacks retain the private continuation needed for later tool rounds and recovery.
+        Text callbacks retain private continuation and reset the idle wait on provider progress.
         """
 
         model_attempt_id = new_id()
@@ -234,12 +273,22 @@ class ModelInvocationService:
                 self.db_session, self.storage, request,
                 attempt_id=model_attempt.attempt_id,
                 interval_seconds=STREAM_PROGRESS_INTERVAL_SECONDS,
-            ):
+            ) as progress:
                 if on_text_delta is None:
-                    response = await provider.generate(request)
+                    # Some adapters collect an internal SSE stream even for generate().
+                    idle = self.settings.model_idle_timeout_seconds
+                    loop = asyncio.get_running_loop()
+                    async with asyncio.timeout(idle) as guard:
+                        progress.on_output = lambda: guard.reschedule(loop.time() + idle)
+                        try:
+                            response = await provider.generate(request)
+                        finally:
+                            progress.on_output = None
                 else:
                     response = None
-                    async for event in provider.stream(request):
+                    async for event in bounded_provider_stream(
+                        provider.stream(request), self.settings.model_idle_timeout_seconds
+                    ):
                         if event.type == StreamEventType.TEXT_DELTA:
                             await on_text_delta(event.data.get("delta", ""))
                         elif event.type == StreamEventType.COMPLETED:
@@ -570,7 +619,7 @@ class ModelInvocationService:
         run_id: str,
         attempt_id: str | None = None,
     ) -> AsyncIterator[StreamEvent]:
-        """Apply deadlines/cancellation and save actual adapter progress during idle streams."""
+        """Apply overall and idle deadlines, retaining cancellation and adapter evidence."""
 
         try:
             progress_context = (
@@ -583,7 +632,9 @@ class ModelInvocationService:
             async with watch_run_cancellation(self.db_session, run_id), asyncio.timeout(
                 timeout_seconds
             ), progress_context:
-                async for event in provider.stream(request):
+                async for event in bounded_provider_stream(
+                    provider.stream(request), self.settings.model_idle_timeout_seconds
+                ):
                     yield event
         except TimeoutError as exc:
             raise ModelProviderError(

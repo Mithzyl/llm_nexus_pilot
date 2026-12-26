@@ -13,7 +13,11 @@ from nexuspilot_api.core.dependencies import (
     ModelInvocationServiceDependency,
     ProviderRegistryDependency,
 )
-from nexuspilot_api.core.errors import AuthenticationRequiredError, InvalidRequestError
+from nexuspilot_api.core.errors import (
+    AuthenticationRequiredError,
+    InvalidRequestError,
+    TokenizerUnavailableError,
+)
 from nexuspilot_api.features.identity.services.standard_identity import (
     StandardIdentity,
     standard_identity,
@@ -31,7 +35,12 @@ from nexuspilot_api.services.standard_ai import (
 
 
 def safe_error(exc):
-    """Map internal exceptions to stable categories without returning secrets or user content."""
+    """Distinguish local dependency and upstream failures without exposing private details."""
+    if isinstance(exc, TokenizerUnavailableError):
+        return 503, {"error": {
+            "type": "tokenizer_unavailable", "code": "tokenizer_unavailable",
+            "message": "Local tokenizer unavailable",
+        }}
     if isinstance(exc, HTTPException):
         code = exc.status_code
     elif isinstance(exc, AuthenticationRequiredError):
@@ -39,9 +48,14 @@ def safe_error(exc):
     elif isinstance(exc, RequestValidationError | InvalidRequestError):
         code = 400
     elif isinstance(exc, ModelProviderError):
-        code = {"timeout": 504, "rate_limited": 503, "unsupported_capability": 400}.get(
-            exc.error_type, 502
-        )
+        code = {
+            "timeout": 504,
+            "rate_limited": 503,
+            "provider_not_configured": 503,
+            "provider_unavailable": 503,
+            "network_error": 503,
+            "unsupported_capability": 400,
+        }.get(exc.error_type, 502)
     else:
         code = 500
     reason = {

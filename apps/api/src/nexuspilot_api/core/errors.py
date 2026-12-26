@@ -5,6 +5,10 @@ class ApplicationError(Exception):
     """Base class for expected use-case failures that are safe to expose."""
 
 
+class TokenizerUnavailableError(ApplicationError):
+    """Reject a token estimate without downloading assets or substituting byte counts."""
+
+
 class ResourceNotFoundError(ApplicationError):
     """Report a requested application resource that does not exist."""
 

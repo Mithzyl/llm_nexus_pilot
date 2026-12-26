@@ -32,7 +32,7 @@ function providerLabel(provider: ProviderName | ""): string {
     ?? provider.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-/** Render an accessible custom Provider and model menu backed by the server catalog. */
+/** Display the selected model, or invite explicit selection when the platform default is offline. */
 export function ModelPicker({
   catalog,
   catalogState = "ready",
@@ -68,6 +68,8 @@ export function ModelPicker({
   const hasProviders = catalog.providers.length > 0;
   const isCatalogLoading = catalogState === "loading";
   const isCatalogError = catalogState === "error";
+  const unavailableDefault = catalogState === "ready" && hasProviders &&
+    !selectedModel && catalog.platform_default === null;
   const triggerStateClass = isCatalogLoading
     ? "is-loading"
     : isCatalogError
@@ -175,12 +177,13 @@ export function ModelPicker({
         aria-label={
           isCatalogError
             ? "模型读取失败，点击重试"
+            : unavailableDefault ? "默认模型不可用，手动选择模型"
             : `选择模型，当前 ${providerLabel(selectedProvider)} ${selectedModel || "未选择"}`
         }
       >
         <span className="provider-orb" aria-hidden="true"><i /></span>
         <span className="model-picker-current">
-          <small>{providerLabel(selectedProvider)}</small>
+          <small>{unavailableDefault ? "默认模型不可用" : providerLabel(selectedProvider)}</small>
           <strong>{selectedModel || (hasProviders ? "选择模型" : emptySelectionLabel)}</strong>
         </span>
         <span className="model-picker-chevron" aria-hidden="true">⌃</span>

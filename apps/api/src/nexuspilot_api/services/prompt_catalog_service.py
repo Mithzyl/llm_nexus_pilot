@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from nexuspilot_api.core.config import get_settings
 from nexuspilot_api.core.errors import (
     InvalidRequestError,
     ResourceConflictError,
@@ -566,7 +567,7 @@ async def list_model_directory(
     requires_tools: bool,
     requires_vision: bool,
 ) -> list[ModelDirectoryEntryRead]:
-    """Join stable registrations, Registry allowlists, and newest enabled capabilities."""
+    """Annotate stable registrations with capabilities and a single caller-independent default."""
 
     registered_models = (
         await db_session.scalars(
@@ -635,7 +636,31 @@ async def list_model_directory(
                 reasoning_capabilities=reasoning_capabilities,
             )
         )
+    default = platform_default_entry(directory_entries)
+    if default:
+        default.is_default = True
     return directory_entries
+
+
+def platform_default_entry(
+    entries: list[ModelDirectoryEntryRead],
+) -> ModelDirectoryEntryRead | None:
+    """Choose by operator configuration or stable catalog order, never by caller or availability.
+
+    An unavailable registration still owns the default. Filtering by Registry availability
+    or requested capabilities here would silently send the same request to a different vendor.
+    """
+    configured = get_settings().default_model
+    if configured:
+        return next(
+            (m for m in entries if f"{m.provider.value}/{m.model_identifier}" == configured),
+            None,
+        )
+    return min(
+        (m for m in entries if m.status == ModelRegistrationStatus.ENABLED),
+        key=lambda m: (m.sort_order, m.provider.value, m.model_identifier),
+        default=None,
+    )
 
 
 async def update_model_catalog_status(

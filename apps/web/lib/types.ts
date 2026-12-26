@@ -111,6 +111,8 @@ export type ProviderName =
 
 export type ProviderCatalog = {
   providers: ProviderName[];
+  /** Absent on older servers; null means no usable default and requires manual selection. */
+  platform_default?: { provider: ProviderName; model: string } | null;
   models_by_provider: Partial<Record<ProviderName, string[]>>;
   reasoning_capabilities_by_provider_model?: Partial<
     Record<ProviderName, Record<string, ModelReasoningCapabilities>>
@@ -156,6 +158,7 @@ export type ReasoningConfiguration = {
 
 export type ModelDirectoryEntry = {
   model_id: string;
+  is_default?: boolean;
   provider: ProviderName;
   model_identifier: string;
   display_name: string;

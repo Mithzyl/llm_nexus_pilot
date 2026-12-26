@@ -19,7 +19,7 @@ import { useApplicationKeys } from "./useApplicationKeys";
 import ui from "../workspace/workspace.module.css";
 import styles from "./keys.module.css";
 
-/** Select only from the user's current application grants. Platform policy stays read-only. */
+/** Present default access separately from legacy model restrictions; neither is user-editable. */
 function ApplicationKeys({ userId, requestedApp }: { userId: string; requestedApp: string }) {
   const { items, loading, failed, refresh } = useApplicationKeys(userId);
   const router = useRouter();
@@ -72,7 +72,9 @@ function ApplicationKeys({ userId, requestedApp }: { userId: string; requestedAp
       {(usage.unconfirmed_attempts > 0 || usage.held_tokens > 0) && <p>
         另有 {usage.unconfirmed_attempts} 次调用待确认，预留 {usage.held_tokens.toLocaleString()} Token。
       </p>}
-      <p>授权模型：{current.models.join("、")}</p>
+      <p>{current.models.includes("default")
+        ? "模型入口：平台默认（default）"
+        : "可用模型范围：" + current.models.join("、")}</p>
     </div>
     <ApplicationConsole key={current.application_id} app={current} userId={userId} refresh={refresh}/>
   </section>;

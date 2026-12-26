@@ -25,6 +25,7 @@ from nexuspilot_api.core.errors import (
     InvalidRequestError,
     ResourceConflictError,
     ResourceNotFoundError,
+    TokenizerUnavailableError,
 )
 from nexuspilot_api.features.agent_runtime.services.workflow_execution_tasks import (
     workflow_execution_tasks,
@@ -110,7 +111,7 @@ async def validation_error_handler(request: Request, error: RequestValidationErr
 
 @app.exception_handler(ApplicationError)
 async def application_error_handler(_request: object, error: ApplicationError) -> JSONResponse:
-    """Convert expected application failures to stable public HTTP responses."""
+    """Distinguish unavailable local dependencies from invalid user input."""
 
     status_code = {
         ResourceNotFoundError: 404,
@@ -122,6 +123,7 @@ async def application_error_handler(_request: object, error: ApplicationError) -
         AuthenticationIdentityConflictError: 400,
         AuthenticationCsrfError: 403,
         AuthenticationRateLimitError: 429,
+        TokenizerUnavailableError: 503,
     }.get(type(error), 400)
     return JSONResponse(
         status_code=status_code,

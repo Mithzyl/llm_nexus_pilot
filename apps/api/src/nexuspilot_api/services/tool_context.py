@@ -7,16 +7,30 @@ at environment setup; no model service is involved in encoding text.
 
 import json
 import math
+import os
+import sys
+import tempfile
 from functools import lru_cache
+from pathlib import Path
 
 import tiktoken
 from nexuspilot_models.contracts import Message, MessageRole
+from tiktoken.load import check_hash
 
+from nexuspilot_api.core.errors import TokenizerUnavailableError
 from nexuspilot_api.schemas.file_parsing import FileContentPage
 
 TOKENIZER_NAME = "cl100k_base_proxy"
 TOKENIZER_VERSION = "v1"
 FILE_BODY_TOOLS = {"read_file_content", "read_file_table", "search_file_content"}
+
+# Match tiktoken 0.11.0's public cl100k_base cache and its built-in artifact check.
+# An explicit deployment cache takes precedence over a developer's virtual environment.
+_VOCABULARY_FILE = "9b5ad71b2ce5302211f9c61530b329a4922fc6a4"
+_VOCABULARY_CHECKSUM = "223921b76ee99bde995b7ff738513eef100fb51d18c93597a113bcffe865b2a7"
+_LOCAL_CACHE = Path(sys.prefix) / "tiktoken-cache"
+if "DATA_GYM_CACHE_DIR" not in os.environ and _LOCAL_CACHE.is_dir():
+    os.environ.setdefault("TIKTOKEN_CACHE_DIR", str(_LOCAL_CACHE))
 
 
 class ToolProgressTracker:
@@ -90,7 +104,17 @@ def allow_tool_request(seen: dict, name: str, fingerprint: str, ordinal: int) ->
 
 @lru_cache(maxsize=1)
 def _encoding():
-    """Load the setup-cached vocabulary once; never fall back to byte counting."""
+    """Reject absent or corrupt cache entries before tiktoken could fetch them synchronously."""
+    cache = os.environ.get("TIKTOKEN_CACHE_DIR", os.environ.get("DATA_GYM_CACHE_DIR"))
+    directory = Path(tempfile.gettempdir()) / "data-gym-cache" if cache is None else Path(cache)
+    try:
+        ready = cache != "" and check_hash(
+            (directory / _VOCABULARY_FILE).read_bytes(), _VOCABULARY_CHECKSUM
+        )
+    except OSError:
+        ready = False
+    if not ready:
+        raise TokenizerUnavailableError("Local tokenizer unavailable; prepare cl100k_base.")
     return tiktoken.get_encoding("cl100k_base")
 
 

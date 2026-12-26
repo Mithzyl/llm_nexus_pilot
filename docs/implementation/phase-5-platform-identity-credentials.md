@@ -19,7 +19,7 @@ Nexus 只有两类对外 API Key；第三类在 App 内部生效，并非 Nexus 
 ### 首次接入和身份解析
 
 1. **先取得凭据。** App 端必须配置并实际发送入站凭据。
-   Nexus 内部管理员先登记应用、批准模型与限额，再按入口和操作范围签发可撤销的
+   Nexus 内部管理员先登记应用、配置限额，再按入口和操作范围签发可撤销的
    App 接入 Key。首次只展示一次密钥，之后只列掩码、用途、权限、用量和状态；应用负责人通过安全渠道
    配置到本方服务。浏览器签发须先授予对应应用角色。不得凭公开应用名自动认领已有应用。
 2. **标准入口**依据 Bearer 凭据解析为个人或应用。App 身份不调用 `resolve_application_user`，
@@ -35,13 +35,19 @@ Nexus 只有两类对外 API Key；第三类在 App 内部生效，并非 Nexus 
 
 ### 受控管理操作
 
+**P0 / 模型选择与应用授权分离（2026-12-26）**：新应用可省略 `models`，仅获得逻辑 `default`，
+无需也不能用名单排序指定供应商。目标由[平台默认配置](phase-2-llm-core-capabilities.md#统一默认模型与无进展超时)决定。
+旧非空物理名单保持为显式调用的限制；平台默认目标不在旧名单内时拒绝，不绕过名单或暗换其他目标。
+更新旧策略省略 `models` 保留旧限制；只有内部管理员显式提交 `["default"]` 才改为只使用默认入口。
+该逻辑授权不可混用物理名单。旧入站凭据、App 成员、二级 Key、能力及应用额度的职责不变。
+
 **应用拥有凭据，个人账号只有指定应用的管理权。** 不注册共用的“应用登录账号”，不从登录关联、
 项目归属、外部用户映射或个人 Key 推导角色。App 的二级 Key 仍由 App 自己维护。
 
 #### 首位负责人和角色管理
 
 1. 在 Nexus 库迁移到 `20261223_0054`，启用浏览器登录。平台管理员通过内部 `PUT /access`
-   登记应用、模型与额度。没有既有负责人时，只有内部管理员能设置首位负责人；运行时外部用户
+   登记应用及额度。没有既有负责人时，只有内部管理员能设置首位负责人；运行时外部用户
    和服务账号不是登录身份。管理员不得把内部管理凭据交给浏览器。
 2. 负责人在个人设置查看自己的 Nexus 用户标识。管理员核实归属，使用两个内部管理请求头，
    对 `PUT /api/v1/internal/applications/{application_id}/members` 提交（将示例 `pilot-owner-01` 替换为本人标识）：
@@ -105,7 +111,7 @@ Nexus 只有两类对外 API Key；第三类在 App 内部生效，并非 Nexus 
 
 | 方法和路径 | 用途及主要字段 |
 | --- | --- |
-| `PUT /access` | 登记应用或替换整份策略。必填非空 `models`，按顺序填写模型目录中的 `provider/model`；`token_limit`、`requests_per_minute` 省略或 null 为不设该上限；`public_ai_enabled`（通用能力）和 `is_enabled` 缺省为 true。更新时须显式保留需要的限制和关闭项。`delegated_interfaces` 控制可委托签发的入口（默认 `["standard"]`，显式加入 `"ecosystem"` 才能委托深度签发，空数组禁止自助签发；省略或 null 沿用原值）。`legacy_enabled` 省略则沿用原值，首次取决于是否已配置旧入站凭据 |
+| `PUT /access` | 登记应用或更新策略。`models` 可省略或指定 `["default"]`；旧客户端可提交非空 `provider/model` 列表限制显式访问，不作为路由顺序。`token_limit`、`requests_per_minute` 省略或 null 为不设该上限；`public_ai_enabled`（通用能力）和 `is_enabled` 缺省为 true。更新时须显式保留需要的限制和关闭项。`delegated_interfaces` 控制可委托签发的入口（默认 `["standard"]`，显式加入 `"ecosystem"` 才能委托深度签发，空数组禁止自助签发；省略或 null 沿用原值）。`legacy_enabled` 省略则沿用原值，首次取决于是否已配置旧入站凭据 |
 | `POST /keys` | 必填 `name`，可选 `interfaces`（`standard`、`ecosystem`）、`scopes`（`read`、`execute`），两者缺省均为全集，建议只给所需范围；`expires_at` 可选，必须为带时区的未来时间。仅创建成功返回一次 `key` |
 | `GET /keys`、`DELETE /keys/{key_id}` | 列出掩码、授权、有效期、最后使用和撤销时间；撤销后新请求失效。轮换先签发新凭据并切换，再撤旧凭据 |
 | `GET /usage` | `attempts`、`input_tokens`、`output_tokens`、`unconfirmed_attempts`、`held_tokens` 和按 `key_id` 分类的 `keys`。旧入站凭据无正式凭据编号，归入 null，不用业务用户冒充 Key |
@@ -116,11 +122,14 @@ Nexus 只有两类对外 API Key；第三类在 App 内部生效，并非 Nexus 
   `run_application_context` 的映射、Agent 和工具版本。仅预置旧凭据的路径仍可在通过校验后补齐缺少的应用行。
 - **迁移 `20261223_0053`**：`application_access_policies` 保存应用策略及独立服务身份，
   `application_api_keys` 保存凭据记录（凭据 ID、应用 ID、掩码、校验材料、授权范围、有效期、
-  最近使用及撤销时间），按应用维护模型、总额度和限流策略。密钥只交付一次，不在业务表、日志、
+  最近使用及撤销时间），按应用维护接入范围、总额度和限流策略。密钥只交付一次，不在业务表、日志、
   模型请求、事件或列表中留存原文。受控管理接口与个人 Key 路由分开，接入 Key 本身不能签发其他 Key。
 - **迁移 `20261223_0054`**：`application_members` 按应用和用户记录角色、版本、授予人和移除时间。`application_key_issuances` 按新密钥编号保存签发人、请求编号、用途和被替换的旧密钥编号。原管理员密钥没有签发扩展记录，一律按正式环境管理。已有应用策略新增可空的 `delegated_interfaces`。不迁移外部用户、不自动指定负责人。存在授权或签发记录、显式委托策略时禁止直接降级。
 - **请求归属**：`run_api_access` 以 Run ID 记录调用入口、归属用户、应用 ID、非秘密凭据 ID、
-  策略版本、模型范围与所选工具版本。映射 ID 只在深度入口现有的运行上下文中记录。
+  策略版本、模型范围与所选工具版本。仅默认入口的授权在策略中是 `["default"]`，首次接收执行时
+  由服务端将该 Run 的 `models` 固定为 `["default","实际的provider/model"]`。后者是内部授权快照，
+  不是管理员输入；实际调用须与固定目标一致。已有物理名单不追加别名或扩大权限。
+  映射 ID 只在深度入口现有的运行上下文中记录。
   `llm_runs.user_id` 必填；标准请求为应用分配固定的
   不可登录资源归属身份，不借用管理员或任一外部用户，不以此身份取得工作台权限。无映射的标准
   请求不得因缺少 `run_application_context` 被当作原生请求。映射只用于深度接入。

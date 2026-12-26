@@ -15,6 +15,7 @@ from nexuspilot_api.models import LlmAgentWorkflowExecution, LlmMessage, LlmRun
 from nexuspilot_api.models.base import new_id
 from nexuspilot_api.models.enums import MessageRole, RunStatus
 from nexuspilot_api.models.quick_response import QuickResponseExecution
+from nexuspilot_api.services.default_model import DEFAULT_MODEL, resolve_response_model
 
 
 async def read_request(storage, uri):
@@ -23,11 +24,21 @@ async def read_request(storage, uri):
     return json.loads(await asyncio.to_thread(b"".join, obj.chunks))
 
 
-async def accept_quick_response(db, storage, owner, payload):
+def logical_request(saved):
+    """Restore the caller's alias for comparison only; old explicit requests remain unchanged."""
+    if saved.get("_requested_model") == DEFAULT_MODEL:
+        saved = dict(saved)
+        saved.pop("_requested_model")
+        saved.update(provider=None, model=DEFAULT_MODEL)
+    return saved
+
+
+async def accept_quick_response(db, storage, owner, payload, *, registry=None):
     """Lock the owned Run and persist one request; never change identity on retries.
 
     HTTP streaming preference is transport-only. All model and context parameters
-    must compare equal. A duplicate with unknown execution remains that execution.
+    must compare equal. Resolve the target after checking duplicates so an outage or
+    configuration change cannot prevent observation of a previously accepted turn.
     """
     if not owner or not payload.idempotency_key or not payload.current_user_message_id:
         raise InvalidRequestError("A quick response requires owner, message and request key")
@@ -55,7 +66,7 @@ async def accept_quick_response(db, storage, owner, payload):
     if existing:
         if (
             existing.owner_user_id != owner
-            or await read_request(storage, existing.request_uri) != request
+            or logical_request(await read_request(storage, existing.request_uri)) != request
         ):
             raise ResourceConflictError("Quick response request key or parameters conflict")
         await db.commit()
@@ -77,6 +88,11 @@ async def accept_quick_response(db, storage, owner, payload):
     )
     if run.status != RunStatus.PENDING or workflow:
         raise ResourceConflictError("Run is already executing, ended, or owned by a workflow")
+    if payload.provider is None:
+        resolved = await resolve_response_model(db, registry, payload)
+        request.update(
+            _requested_model=DEFAULT_MODEL, provider=resolved.provider.value, model=resolved.model
+        )
     execution_id = new_id()
     obj = await storage.put_bytes(
         f"quick-responses/{owner}/{execution_id}/request.json",

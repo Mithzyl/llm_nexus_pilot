@@ -7,6 +7,7 @@ Callers may persist it privately on interruption; it must never execute tools.
 import hashlib
 import copy
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -22,7 +23,8 @@ class ModelStreamProgress:
     """Accumulate public body/argument fragments and counts, never private reasoning text."""
 
     def __init__(self) -> None:
-        """Start with unknown completion and usage rather than invented zero-token billing."""
+        """Start with unknown usage and an optional in-process activity observer, never persisted."""
+        self.on_output: Callable[[], None] | None = None
         self.text_parts: list[str] = []
         self.tool_fragments: dict[str, dict[str, Any]] = {}
         self.usage: dict[str, int] = {}
@@ -37,7 +39,7 @@ class ModelStreamProgress:
         self.protocol_evidence: dict[str, Any] = {}
 
     def record(self, event: StreamEvent) -> None:
-        """Observe normalized events; tool fragments remain unvalidated and non-executable."""
+        """Notify only on generated data, not heartbeat or usage events; do not forward text."""
         self.event_count += 1
         data = event.data
         if event.type == StreamEventType.COMPLETED:
@@ -80,6 +82,8 @@ class ModelStreamProgress:
         if changed:
             self.first_output_at = self.first_output_at or now
             self.last_output_at = now
+            if self.on_output is not None:
+                self.on_output()
 
     def snapshot(self) -> dict[str, Any]:
         """Return incomplete evidence and protocol observations, never a completion approval."""
