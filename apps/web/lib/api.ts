@@ -1,3 +1,4 @@
+import type { QuickProgressPage } from "./quick-progress";
 import type {
   ApplicationKeyInventory,
   AgentWorkflowCreate,
@@ -358,6 +359,13 @@ export async function openAgentWorkflowStream(
     },
   );
   return requireSuccessfulStreamResponse(response);
+}
+
+/** Read a bounded page from the owned response, independent of model attempt IDs. */
+export function getQuickResponseEvents(runId: string, afterSequence: number, signal?: AbortSignal) {
+  return nexusFetch<QuickProgressPage>(
+    `runs/${encodeURIComponent(runId)}/quick-response/events?after_sequence=${afterSequence}`, {signal},
+  );
 }
 
 /** Discover the single Agent Workflow associated with one owned Run. */

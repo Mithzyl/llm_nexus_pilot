@@ -97,11 +97,12 @@ async def reconcile_interrupted_executions(factory) -> int:
             ),
         ),
     )
+    lost_inline_quick = and_(q.status == "running", q.execution_owner.startswith("inline-quick-"))
     expired_quick = and_(
         q.execution_owner.is_not(None),
         q.lease_version > 0,
         q.lease_expires_at <= func.current_timestamp(),
-        q.status.in_(["failed", "cancelled", "outcome_unknown"]),
+        or_(lost_inline_quick, q.status.in_(["failed", "cancelled", "outcome_unknown"])),
     )
     async with factory() as db:
         workflows = list(
@@ -123,14 +124,17 @@ async def reconcile_interrupted_executions(factory) -> int:
                 select(q.response_execution_id)
                 .where(
                     expired_quick,
-                    exists().where(
-                        a.run_id == q.run_id,
-                        a.status == AttemptStatus.STARTED,
-                        a.task_id.is_(None),
-                        or_(
-                            a.request_key == q.request_key,
-                            a.request_key.startswith(
-                                "quick:" + q.response_execution_id + ":round:"
+                    or_(
+                        lost_inline_quick,
+                        exists().where(
+                            a.run_id == q.run_id,
+                            a.status == AttemptStatus.STARTED,
+                            a.task_id.is_(None),
+                            or_(
+                                a.request_key == q.request_key,
+                                a.request_key.startswith(
+                                    "quick:" + q.response_execution_id + ":round:"
+                                ),
                             ),
                         ),
                     ),
@@ -170,6 +174,21 @@ async def reconcile_interrupted_executions(factory) -> int:
                 closed += await close_interrupted_attempts(
                     db, row.run_id, identity, quick_request_key=row.request_key
                 )
+                if row.status == "running":
+                    # Only an expired inline lease reaches this branch. Independent worker
+                    # claims remain recoverable by the normal checkpoint consumer.
+                    run = await db.scalar(
+                        select(LlmRun).where(LlmRun.run_id == row.run_id).with_for_update()
+                    )
+                    cancelled = run.status in {RunStatus.CANCEL_REQUESTED, RunStatus.CANCELLED}
+                    row.status = "cancelled" if cancelled else "outcome_unknown"
+                    if run.status in {
+                        RunStatus.PENDING,
+                        RunStatus.RUNNING,
+                        RunStatus.CANCEL_REQUESTED,
+                    }:
+                        run.status = RunStatus.CANCELLED if cancelled else RunStatus.FAILED
+                        run.completed_at = utc_now()
                 await db.commit()
     return closed
 

@@ -1,0 +1,169 @@
+{
+  "date_utc": "2026-12-26",
+  "scope": "Last isolated browser fixture only. Synthetic data.",
+  "components": [
+    "Playwright Chrome",
+    "Next.js BFF",
+    "FastAPI",
+    "independent Worker",
+    "SQLite",
+    "in-memory shared test object storage",
+    "OpenAI-compatible Chat Completions via HTTPX MockTransport"
+  ],
+  "fixture": "apps/api/tests/manual_stream_recovery.py",
+  "model": "openai/test-model",
+  "agent_review": "never",
+  "tool": "list_run_files",
+  "expected_per_run": "First call requests the tool. Second receives its result and streams the answer.",
+  "observation": "Browser POST paths after receipt of first fragment. Server counts include initial submission. Stop runs were reloaded after cancellation.",
+  "counters": {
+    "simulated_model_requests": 12,
+    "requests_with_tool_result": 6,
+    "interrupted_streams": 4,
+    "real_model_requests": 0
+  },
+  "runs": [
+    {
+      "run_id": "dbc39a78-1dcb-4683-bcfb-d4028f806ddd",
+      "execution_id": "97442488-9842-457b-ba92-1233d802e723",
+      "mode": "quick",
+      "run_status": "COMPLETED",
+      "status": "completed",
+      "model_calls": 2,
+      "unknown_attempts": 0,
+      "tool_calls": 1,
+      "final_messages": 1,
+      "scenario": "refresh_switch_close_open_follow_complete_refresh",
+      "browser_actions": [
+        "sent",
+        "reload",
+        "away",
+        "switched",
+        "reopen",
+        "mid",
+        "final",
+        "persisted",
+        "assistant-count"
+      ],
+      "observed_post_paths_after_first_fragment": [],
+      "checked": true
+    },
+    {
+      "run_id": "d29c343f-6dc6-4a65-ad1a-b1f27bd57aa9",
+      "execution_id": "ae849271-6801-4b92-81c3-aedfcd294400",
+      "mode": "quick",
+      "run_status": "CANCELLED",
+      "status": "cancelled",
+      "model_calls": 2,
+      "unknown_attempts": 1,
+      "tool_calls": 1,
+      "final_messages": 0,
+      "scenario": "stop_after_live",
+      "browser_actions": [
+        "live",
+        "stop",
+        "reopen"
+      ],
+      "observed_post_paths_after_first_fragment": [
+        "runs/d29c343f-6dc6-4a65-ad1a-b1f27bd57aa9/cancel"
+      ],
+      "checked": true
+    },
+    {
+      "run_id": "70986ae2-2090-4001-8316-3d05aad3d22e",
+      "execution_id": "1325dd5a-e493-4525-9ca3-84c44b2f1987",
+      "mode": "agent",
+      "run_status": "COMPLETED",
+      "status": "COMPLETED",
+      "model_calls": 2,
+      "unknown_attempts": 0,
+      "tool_calls": 1,
+      "final_messages": 1,
+      "scenario": "refresh_switch_close_open_follow_complete_refresh",
+      "browser_actions": [
+        "sent",
+        "reload",
+        "away",
+        "switched",
+        "reopen",
+        "mid",
+        "final",
+        "persisted",
+        "assistant-count"
+      ],
+      "observed_post_paths_after_first_fragment": [],
+      "checked": true
+    },
+    {
+      "run_id": "db66c524-3826-4e5d-bee7-7d8b8e1b60fb",
+      "execution_id": "2d2efa49-2711-45b3-b8a9-6b80eeb6f694",
+      "mode": "agent",
+      "run_status": "CANCELLED",
+      "status": "CANCELLED",
+      "model_calls": 2,
+      "unknown_attempts": 1,
+      "tool_calls": 1,
+      "final_messages": 0,
+      "scenario": "stop_after_reload",
+      "browser_actions": [
+        "reload",
+        "stop",
+        "reopen"
+      ],
+      "observed_post_paths_after_first_fragment": [
+        "agent-workflows/2d2efa49-2711-45b3-b8a9-6b80eeb6f694/cancel"
+      ],
+      "checked": true
+    },
+    {
+      "run_id": "268861f2-31c2-401f-9c25-3b45c7823283",
+      "execution_id": "d71fc88c-93f9-414a-8a52-f6608be22ad2",
+      "mode": "quick",
+      "run_status": "CANCELLED",
+      "status": "cancelled",
+      "model_calls": 2,
+      "unknown_attempts": 1,
+      "tool_calls": 1,
+      "final_messages": 0,
+      "scenario": "stop_after_reload",
+      "browser_actions": [
+        "reload",
+        "stop",
+        "reopen"
+      ],
+      "observed_post_paths_after_first_fragment": [
+        "runs/268861f2-31c2-401f-9c25-3b45c7823283/cancel"
+      ],
+      "checked": true
+    },
+    {
+      "run_id": "6512c14d-1805-4118-bf79-397ec1b5c774",
+      "execution_id": "013306f8-a392-4861-b77a-8151a01f1918",
+      "mode": "agent",
+      "run_status": "CANCELLED",
+      "status": "CANCELLED",
+      "model_calls": 2,
+      "unknown_attempts": 1,
+      "tool_calls": 1,
+      "final_messages": 0,
+      "scenario": "stop_after_switched",
+      "browser_actions": [
+        "away",
+        "switched",
+        "stop",
+        "reopen"
+      ],
+      "observed_post_paths_after_first_fragment": [
+        "agent-workflows/013306f8-a392-4861-b77a-8151a01f1918/cancel"
+      ],
+      "checked": true
+    }
+  ],
+  "limits": "Unknown attempts denote interrupted model calls, not unknown Run state. No real supplier billing or remote cancellation guarantee. No MySQL or MinIO test in this run.",
+  "checks": {
+    "api_targeted_passed": 18,
+    "web_targeted_passed": 63,
+    "api_tests": "apps/api: .venv/bin/python -m pytest -q --tb=short tests/test_quick_response_submission.py tests/test_quick_response_recovery.py tests/test_general_agent.py::test_replay_answer_drafts_separates_tool_rounds_and_review 'tests/test_response_file_tools.py::test_quick_reply_automatically_reads_files_and_replays_one_final_answer[60-False-True]' tests/test_resource_policy.py::test_all_business_methods_have_exactly_one_policy tests/test_workflow_worker_ownership.py::test_worker_observes_explicit_cancel 'tests/test_user_interaction_execution.py::test_execution_waits_and_resumes_same_human_call[quick-never]' 'tests/test_architecture.py::test_each_resource_owns_its_routes[router1-expected_paths1]'",
+    "web_tests": "apps/web: node --import tsx --test --test-reporter=spec tests/quick-progress.test.ts tests/agent-workflow.test.ts tests/proxy-policy.test.ts tests/workflow-recovery.test.ts tests/pending-submissions.test.ts tests/conversation-submission.test.ts tests/agent-workflow-view.test.ts"
+  }
+}

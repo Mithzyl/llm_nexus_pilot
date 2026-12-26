@@ -137,6 +137,7 @@ OWNED_ROUTES = frozenset(
         ("POST", "/runs"),
         ("GET", "/runs"),
         ("GET", "/runs/{run_id}"),
+        ("GET", "/runs/{run_id}/quick-response/events"),
         ("POST", "/runs/{run_id}/cancel"),
         ("POST", "/runs/{run_id}/tasks"),
         ("GET", "/runs/{run_id}/tasks"),

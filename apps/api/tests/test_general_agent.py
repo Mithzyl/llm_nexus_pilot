@@ -140,6 +140,55 @@ class GeneralProvider(ScriptedAgentProvider):
         )
 
 
+async def test_replay_answer_drafts_separates_tool_rounds_and_review(client):
+    """A read-only reconnect must distinguish drafts and exclude internal and reviewer output."""
+    from nexuspilot_models.contracts import StreamEvent, StreamEventType
+
+    class StreamingProvider(GeneralProvider):
+        """Emit typed text before a tool call, then a different preview for the answer."""
+
+        async def stream(self, request):
+            """Use observable private markers to detect accidental projection into public events."""
+            response = await self.generate(request)
+            for index, (kind, delta) in enumerate(
+                [
+                    (StreamEventType.REASONING_RAW_DELTA, "private-reasoning"),
+                    (StreamEventType.TEXT_DELTA, response.text or "正在检查附件"),
+                ],
+                1,
+            ):
+                yield StreamEvent(type=kind, sequence=index, data={"delta": delta})
+            yield StreamEvent(
+                type=StreamEventType.COMPLETED,
+                sequence=3,
+                data={"response": response.model_dump(mode="json")},
+            )
+
+    provider = StreamingProvider(tool=True)
+    app.dependency_overrides[get_provider_registry] = lambda: scripted_registry(provider)
+    run = await create_test_run(client)
+    response = await client.post(
+        f"/api/v1/runs/{run['run_id']}/agent-workflows",
+        json=general_payload("always", max_parallel_agents=2),
+    )
+    assert response.json()["status"] == "completed", response.text
+    summary = (await client.get(f"/api/v1/runs/{run['run_id']}/agent-workflow")).json()
+    assert (summary["review_policy"], summary["max_parallel_agents"]) == ("always", 2)
+    path = f"/api/v1/agent-workflows/{response.json()['workflow_execution_id']}/events"
+    replay = (await client.get(path)).text
+    assert "private-reasoning" not in replay and "decisions" not in replay
+    events = [json.loads(line[6:]) for line in replay.splitlines() if line.startswith("data: ")]
+    drafts = [e for e in events if e["event_type"] == "agent.answer.delta"]
+    assert [e["public_payload"]["text_delta"] for e in drafts] == [
+        "正在检查附件",
+        "普通回答，不是 JSON。",
+    ]
+    assert len({e["public_payload"]["draft_id"] for e in drafts}) == 2
+    tail = await client.get(path, params={"after_sequence": drafts[0]["event_sequence"]})
+    assert "正在检查附件" not in tail.text and "普通回答" in tail.text
+    assert len(provider.requests) == 3 and provider.reviews == 1
+
+
 @pytest.mark.parametrize(
     "policy,reviews", [("never", 0), ("always", 1), ("on_verification_failure", 0)]
 )

@@ -867,6 +867,8 @@ class AgentWorkflowSummaryRead(StrictContract):
     workflow_name: str
     workflow_version: str
     execution_profile: str
+    review_policy: str
+    max_parallel_agents: int
     status: AgentWorkflowStatus
     version: int
     snapshot_version: int

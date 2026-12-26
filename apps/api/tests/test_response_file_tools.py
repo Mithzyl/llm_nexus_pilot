@@ -101,7 +101,7 @@ async def test_quick_reply_automatically_reads_files_and_replays_one_final_answe
     followup,
     timeout_seconds,
 ):
-    """Both HTTP modes retain tool rounds and only finish on the final answer."""
+    """Both HTTP modes retain tool rounds; streaming exposes only a count before the answer."""
     owner, session, _, turn = await prepare_conversation_file(client)
     if followup:
         turn = (
@@ -135,6 +135,10 @@ async def test_quick_reply_automatically_reads_files_and_replays_one_final_answe
         assert len([event for event in events if event["type"] == "response.completed"]) == 1
         result = events[-1]["data"]["response"]
         assert any(event["type"] == "response.text.delta" for event in events)
+        progress = [event["data"] for event in events if event["type"] == "response.tool.progress"]
+        assert [item["tool_call_count"] for item in progress] == [1, 2]
+        assert all(set(item) == {"tool_call_count", "attempt_id", "source_attempt_id"}
+                   for item in progress)
         root_id = events[0]["response_id"]
         replay = await client.get(f"/api/v1/attempts/{root_id}/events")
         assert replay.status_code == 200, replay.text

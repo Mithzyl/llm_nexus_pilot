@@ -38,7 +38,7 @@ MEMORY_FEATURE_ROOT = PACKAGE_ROOT / "features" / "memory"
     ("router", "expected_paths"),
     [
         (providers.router, {"/providers"}),
-        (responses.router, {"/responses"}),
+        (responses.router, {"/responses", "/runs/{run_id}/quick-response/events"}),
         (users.router, {"/users", "/users/{user_id}"}),
         (
             sessions.router,

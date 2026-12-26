@@ -5,6 +5,7 @@ import {
   agentStructuredOutputMode,
   createGeneralAgentWorkflowRequest,
   appendAgentWorkflowEvent,
+  catchUpAgentEvents,
   parseAgentWorkflowSseBlock,
   readAgentWorkflowEventStream,
 } from "../lib/agent-workflow";
@@ -115,6 +116,47 @@ test("deduplicates workflow events and reports sequence gaps without reordering 
   assert.equal(gap.lastSequence, 3);
   assert.equal(gap.hasGap, true);
   assert.deepEqual(gap.events.map((event) => event.event_sequence), [1, 3]);
+});
+
+/** Keep preview fragments separate from activities, revisions, private legacy events and final text. */
+test("replays a single typed Agent draft with sequence deduplication and terminal precedence", () => {
+  /** Parse a wire fragment just like the initial subscription or a reconnected observer. */
+  function delta(sequence: number, draftId: string | undefined, text: string) {
+    const event = {...workflowEvent(sequence, "agent.answer.delta"), node_execution_id: "node-1",
+      public_payload: {draft_id: draftId, text_delta: text}};
+    return parseAgentWorkflowSseBlock(`id: ${sequence}\nevent: agent.answer.delta\ndata: ${JSON.stringify(event)}`)!;
+  }
+  let state = appendAgentWorkflowEvent({events: [], lastSequence: 0, hasGap: false}, workflowEvent(1));
+  state = appendAgentWorkflowEvent(state, delta(2, undefined, "private-old-json"));
+  assert.equal(state.draft, undefined);
+  for (const event of [delta(3, "r1", "A"), delta(3, "r1", "A"), delta(4, "r1", "B")]) {
+    state = appendAgentWorkflowEvent(state, event);
+  }
+  assert.equal(state.draft?.text, "AB");
+  assert.equal(state.events.length, 1);
+  assert.equal(state.hasGap, false);
+  state = appendAgentWorkflowEvent(state, delta(5, "r2", "订正"));
+  assert.equal(state.draft?.text, "订正");
+  state = appendAgentWorkflowEvent(state, workflowEvent(6, "agent.workflow.cancelled"));
+  assert.equal(state.draft, undefined);
+  assert.equal(state.lastSequence, 6);
+});
+
+/** A reconnect must exhaust a full first page and read through the last stored fragment. */
+test("drains a long answer without inserting its 1001 deltas into the activity list", async () => {
+  const cursors: number[] = [];
+  const replay = await catchUpAgentEvents("workflow-1", {events: [], lastSequence: 0, hasGap: false}, async after => {
+    cursors.push(after);
+    const rows = Array.from({length: after === 0 ? 1000 : 1}, (_, index) => {
+      const event = {...workflowEvent(after + index + 1, "agent.answer.delta"),
+        node_execution_id: "main", public_payload: {draft_id: "main:1", text_delta: "文"}};
+      return `id: ${event.event_sequence}\nevent: agent.answer.delta\ndata: ${JSON.stringify(event)}\n\n`;
+    });
+    return new Response(rows.join(""));
+  });
+  assert.deepEqual(cursors, [0, 1000]);
+  assert.equal(replay.draft?.text, "文".repeat(1001));
+  assert.equal(replay.events.length, 0);
 });
 
 test("requires a terminal workflow event for a live POST stream", async () => {

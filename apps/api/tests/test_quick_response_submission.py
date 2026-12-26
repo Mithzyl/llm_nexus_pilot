@@ -11,6 +11,132 @@ from nexuspilot_api.schemas.responses import ResponsesRequest
 from nexuspilot_api.services.quick_response_submission import accept_quick_response
 
 
+async def test_quick_progress_replays_only_owned_public_deltas(
+    resource_client,
+    test_database_session_factory,
+    monkeypatch,
+):
+    """Reconnection reads only committed round identities and public text."""
+    from nexuspilot_models.contracts import StreamEvent, StreamEventType
+    from test_authentication import login, provision_user
+
+    from nexuspilot_api.core.config import get_settings
+    from nexuspilot_api.models.quick_response import QuickResponseEvent, QuickResponseExecution
+
+    monkeypatch.setattr(get_settings(), "authentication_enabled", True)
+    client = resource_client
+    owner = "progress-owner"
+    for user in (owner, "progress-other"):
+        await provision_user(
+            test_database_session_factory, user_id=user, email=f"{user}@example.test"
+        )
+    assert (await login(client, email=f"{owner}@example.test")).status_code == 200
+    client.headers.update(
+        {"Origin": "http://test", "X-CSRF-Token": client.cookies["nexuspilot_csrf"]}
+    )
+    session = (
+        await client.post("/api/v1/sessions", json={"user_id": owner, "title": "progress"})
+    ).json()
+    run = (
+        await client.post(
+            "/api/v1/runs",
+            json={
+                "user_id": owner,
+                "session_id": session["session_id"],
+                "user_request": "read only",
+            },
+        )
+    ).json()
+    run_id = run["run_id"]
+    path = f"/api/v1/runs/{run_id}/quick-response/events"
+    async with test_database_session_factory() as db:
+        execution = QuickResponseExecution(
+            run_id=run_id,
+            owner_user_id=owner,
+            request_key="already-accepted",
+            request_uri="private-unreadable",
+            status="running",
+        )
+        db.add(execution)
+        await db.flush()
+        for index, (kind, source, delta) in enumerate(
+            [
+                (StreamEventType.REASONING_RAW_DELTA, "first", "private-thought"),
+                (StreamEventType.TEXT_DELTA, "first", "正在查找"),
+                (StreamEventType.TOOL_CALL_DELTA, "first", "private-tool"),
+                (StreamEventType.TOOL_PROGRESS, "first", "private-arguments"),
+                (StreamEventType.TEXT_DELTA, "second", "回答第一段"),
+            ],
+            1,
+        ):
+            event = StreamEvent(
+                type=kind,
+                sequence=index,
+                response_id="first",
+                run_id=run_id,
+                data={"delta": delta, "source_attempt_id": source, "internal": "private-field"},
+            )
+            body = await db.body_storage.put_bytes(
+                f"events/{index}.json", event.model_dump_json().encode(), "application/json"
+            )
+            db.add(
+                QuickResponseEvent(
+                    response_execution_id=execution.response_execution_id,
+                    sequence=index,
+                    body_uri=body.uri,
+                )
+            )
+        await db.commit()
+    first = await client.get(path, params={"limit": 3})
+    assert first.status_code == 200, first.text
+    assert "private" not in first.text
+    page = first.json()
+    assert page["has_more"] and page["through_sequence"] == 3
+    assert page["status"] == "running"
+    assert page["items"][1] == {
+        "sequence": 2, "attempt_id": "first", "text_delta": "正在查找", "tool_boundary": False,
+    }
+    second = await client.get(path, params={"after_sequence": 3})
+    assert not second.json()["has_more"]
+    assert second.json()["items"] == [
+        {"sequence": 4, "attempt_id": "first", "text_delta": None, "tool_boundary": True},
+        {"sequence": 5, "attempt_id": "second", "text_delta": "回答第一段", "tool_boundary": False},
+    ]
+    assert (await client.get(path, params={"after_sequence": 5})).json()["items"] == []
+    assert (await client.get(path, params={"limit": 3})).json() == page
+    client.cookies.clear()
+    client.headers.pop("X-CSRF-Token")
+    assert (await login(client, email="progress-other@example.test")).status_code == 200
+    client.headers["X-CSRF-Token"] = client.cookies["nexuspilot_csrf"]
+    denied = await client.get(path)
+    assert denied.status_code == 404, denied.text
+
+
+async def test_stopped_queued_turn_cannot_be_claimed(client, test_database_session_factory):
+    """Stopping before dispatch must close the queued identity before a Worker can run it."""
+    from nexuspilot_api.models.quick_response import QuickResponseExecution
+    from nexuspilot_api.services.quick_response_ownership import claim_response
+    from nexuspilot_api.services.run_service import cancel_run
+
+    run = await create_test_run(client)
+    async with test_database_session_factory() as db:
+        job = QuickResponseExecution(
+            run_id=run["run_id"],
+            owner_user_id=run["user_id"],
+            request_key="cancel-before-start",
+            request_uri="unused",
+        )
+        db.add(job)
+        await db.commit()
+        await cancel_run(db, job.run_id)
+        await db.refresh(job)
+        assert job.status == "cancelled"
+        assert (
+            await claim_response(test_database_session_factory, job.response_execution_id, "worker")
+            is None
+        )
+
+
 @pytest.mark.parametrize("cancelled", [False, True])
 async def test_quick_worker_saves_reply_once_and_rejects_late_cancelled_result(
     client,

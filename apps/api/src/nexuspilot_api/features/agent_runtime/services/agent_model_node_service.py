@@ -609,14 +609,27 @@ class AgentModelNodeService:
             remaining_wall_time_ms / 1_000,
         )
 
+        # Keep streaming transport for structured and App calls, but never publish their bodies.
+        public_draft = (
+            node.node_key == "general_agent"
+            and role == "controller"
+            and plain_output
+            and workflow.request_json.get("application_response_mode") != "caller_processed"
+            and workflow.request_json.get("final_output_schema") is None
+        )
+
         async def publish_answer_delta(delta):
-            if delta:
+            """Bind public text to one candidate and model round, not the tool or review history."""
+            if public_draft and delta:
                 await self.workflow_state.append_event(
                     workflow,
                     node=node,
                     event_type="agent.answer.delta",
-                    public_summary="Final answer is being generated",
-                    public_payload={"text_delta": delta},
+                    public_summary="正在生成回答草稿",
+                    public_payload={
+                        "draft_id": f"{node.node_execution_id}:{round_index}",
+                        "text_delta": delta,
+                    },
                 )
 
         try:

@@ -391,6 +391,7 @@ export type ModelResponseEventType =
   | "response.started"
   | "response.text.delta"
   | "response.tool_call.delta"
+  | "response.tool.progress"
   | "response.usage"
   | "reasoning.started"
   | "reasoning.raw.delta"
@@ -452,6 +453,8 @@ export type AgentWorkflowNodeStatus =
 
 export type AgentWorkflowEventType =
   | "agent.workflow.started"
+  | "agent.answer.delta"
+  | "agent.draft.continuation.requested"
   | "agent.workflow.completed"
   | "agent.workflow.failed"
   | "agent.workflow.cancelled"
@@ -523,6 +526,8 @@ export type AgentWorkflowSummary = {
   workflow_name: string;
   workflow_version: string;
   execution_profile: string;
+  review_policy?: AgentWorkflowCreate["review_policy"];
+  max_parallel_agents?: 1 | 2;
   status: AgentWorkflowStatus;
   version: number;
   snapshot_version: number;

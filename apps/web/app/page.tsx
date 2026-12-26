@@ -30,6 +30,7 @@ import {
   getAgentWorkflowSummary,
   getContextBuildEvidence,
   getLatestRun,
+  getQuickResponseEvents,
   getReasoningBlocks,
   getRun,
   getRunAgentWorkflow,
@@ -63,6 +64,7 @@ import type {
   WorkspacePrincipal,
 } from "../lib/types";
 import { readStreamEvents, replayCommittedStreamEvents } from "../lib/sse";
+import { readQuickProgress, type QuickDraft } from "../lib/quick-progress";
 import { quickResponseUsageFromRun } from "../lib/response-usage";
 import {
   applyReasoningStreamEvent,
@@ -72,6 +74,7 @@ import {
   agentStructuredOutputMode,
   createGeneralAgentWorkflowRequest,
   appendAgentWorkflowEvent,
+  catchUpAgentEvents,
   readAgentWorkflowEventStream,
   type AgentWorkflowEventState,
 } from "../lib/agent-workflow";
@@ -196,6 +199,7 @@ type LocalMessage = MessageSummary & {
   cancelled?: boolean;
   cancellationConfirmed?: boolean;
   agentWorkflow?: boolean;
+  progress?: string;
   truncated?: boolean;
   reasoningBlocks: ReasoningPresentation[];
 };
@@ -1028,6 +1032,7 @@ export default function Home() {
     ["pending", "running", "cancel_requested"].includes(run.status));
   const canStopRestoredAgent = canCancelRestoredWorkflow(run?.run_id ?? null, agentWorkflow);
   const showStopAction = isSending || canStopRestoredQuickRun || canStopRestoredAgent;
+  const runningAgent = canStopRestoredAgent ? agentWorkflow : null;
 
   const lastAssistantMessage = [...messages].reverse().find((message) => message.role === "assistant");
 
@@ -1130,7 +1135,8 @@ export default function Home() {
         message.local_id === assistantLocalId
           ? {
               ...message,
-              content: finalText || message.content || "工作流没有生成可用的最终回答。",
+              content: finalText || (result.status === "cancelled" ? "工作流已取消，未生成最终回答。"
+                : message.content || "工作流没有生成可用的最终回答。"),
               content_preview: finalText || message.content_preview,
               pending: false,
               saving: false,
@@ -1143,6 +1149,51 @@ export default function Home() {
       ),
     );
     if (result.error) setErrorMessage(result.error.public_message);
+  }
+
+  /** Observe an owned reply across model/tool rounds; terminal state comes from the Run and history. */
+  function followQuickResponse(
+    runId: string, requestId: number, assistantLocalId?: string,
+    onSnapshot?: (snapshot: SubmissionSnapshot) => void,
+  ) {
+    const recovery = new AbortController();
+    workflowRecoveryController.current = recovery;
+    let draft: QuickDraft | undefined;
+    const retryNotice = "暂时无法更新回复进度，正在重新读取，请勿重复提交。";
+    void followWorkflowResult({
+      signal: recovery.signal,
+      intervalMs: 750,
+      read: signal => getRun(runId, signal),
+      apply: async (updatedRun, signal) => {
+        if (workflowRestoreRequestId.current !== requestId) return;
+        onSnapshot?.(updatedRun);
+        setRun(updatedRun);
+        if (!["pending", "running", "cancel_requested"].includes(updatedRun.status)) {
+          if (updatedRun.session_id) void restoreSessionHandler.current(updatedRun.session_id);
+          return;
+        }
+        if (!assistantLocalId || updatedRun.status === "cancel_requested") return;
+        try {
+          draft = await readQuickProgress(runId, draft, after => getQuickResponseEvents(runId, after, signal));
+        } catch (error) {
+          // A prepared turn or a legacy inline response may have no durable submission yet.
+          if (!draft && error instanceof NexusApiError && error.status === 404) return;
+          throw error;
+        }
+        if (workflowRestoreRequestId.current !== requestId || signal.aborted) return;
+        setErrorMessage(current => current === retryNotice ? null : current);
+        const {text, attemptId, toolCount, status} = draft;
+        if (attemptId) setAttemptId(attemptId);
+        const progress = status === "queued" ? "排队中" : status === "waiting_for_input" ? "等待你的回复"
+          : toolCount ? `已调用 ${toolCount} 次工具 · 生成中` : "生成中";
+        setMessages(current => current.map(message =>
+          message.local_id === assistantLocalId && message.pending
+            ? {...message, content: text, content_preview: text, progress} : message));
+      },
+      onError: () => {
+        if (workflowRestoreRequestId.current === requestId) setErrorMessage(retryNotice);
+      },
+    });
   }
 
   /** Recover by reading only. A disconnected submitter can confirm its turn from these snapshots. */
@@ -1168,26 +1219,17 @@ export default function Home() {
         onSnapshot?.(quickRun);
         setRun(quickRun);
         if (["pending", "running", "cancel_requested"].includes(quickRun.status)) {
-          const recovery = new AbortController();
-          workflowRecoveryController.current = recovery;
-          void followWorkflowResult({
-            signal: recovery.signal,
-            read: (signal) => getRun(runId, signal),
-            apply: (updatedRun) => {
-              if (workflowRestoreRequestId.current !== requestId) return;
-              onSnapshot?.(updatedRun);
-              setRun(updatedRun);
-              if (!["pending", "running", "cancel_requested"].includes(updatedRun.status) &&
-                  updatedRun.session_id && activeSessionIdValue.current === updatedRun.session_id) {
-                void restoreSessionHandler.current(updatedRun.session_id);
-              }
-            },
-            onError: () => {
-              if (workflowRestoreRequestId.current === requestId) {
-                setErrorMessage("暂时无法确认执行是否结束，正在重试读取状态；请勿重复提交。");
-              }
-            },
-          });
+          setExecutionMode("response");
+          followQuickResponse(runId, requestId, assistantLocalId, onSnapshot);
+        } else if (assistantLocalId && quickRun.session_id && quickRun.status === "completed") {
+          // The answer may have committed between reading the message page and discovering its Run.
+          void restoreSessionHandler.current(quickRun.session_id);
+        } else if (assistantLocalId && ["cancelled", "failed"].includes(quickRun.status)) {
+          const cancelled = quickRun.status === "cancelled";
+          const content = cancelled ? "本次执行已停止，未生成最终回答。" : "本次执行失败，未生成最终回答。请查看运行详情。";
+          setMessages(current => current.map(message => message.local_id === assistantLocalId && message.pending
+            ? {...message, content, pending: false, cancelled, failed: !cancelled, cancellationConfirmed: cancelled}
+            : message));
         }
         return;
       }
@@ -1201,20 +1243,15 @@ export default function Home() {
     setMessages((current) => current.map((message) =>
       message.local_id === assistantLocalId
         || isAgentWorkflowAssistantMessage(message, runId)
-        ? { ...message, agentWorkflow: true }
+        ? { ...message, agentWorkflow: true,
+            ...(message.local_id === assistantLocalId && isAgentWorkflowCancellable(summary.status)
+              ? {pending: true, failed: false} : {}) }
         : message,
     ));
     let restoredEvents = EMPTY_AGENT_EVENT_STATE;
     try {
-      const replay = await replayAgentWorkflowEvents(summary.workflow_execution_id, 0);
-      if (workflowRestoreRequestId.current !== requestId) return;
-      await readAgentWorkflowEventStream(
-        replay,
-        (event) => {
-          restoredEvents = appendAgentWorkflowEvent(restoredEvents, event);
-        },
-        { requireTerminalEvent: false },
-      );
+      restoredEvents = await catchUpAgentEvents(summary.workflow_execution_id, restoredEvents,
+        after => replayAgentWorkflowEvents(summary.workflow_execution_id, after));
       if (workflowRestoreRequestId.current !== requestId) return;
       setAgentEventState(restoredEvents);
     } catch (error) {
@@ -1253,12 +1290,8 @@ export default function Home() {
         applyAgentWorkflowResult(result, assistantLocalId);
         setErrorMessage((current) => current === "暂时无法更新执行进度，正在重试读取；请勿重复提交。" ? null : current);
         try {
-          const replay = await replayAgentWorkflowEvents(
-            summary.workflow_execution_id, restoredEvents.lastSequence, signal,
-          );
-          await readAgentWorkflowEventStream(replay, (event) => {
-            restoredEvents = appendAgentWorkflowEvent(restoredEvents, event);
-          }, { requireTerminalEvent: false });
+          restoredEvents = await catchUpAgentEvents(summary.workflow_execution_id, restoredEvents,
+            after => replayAgentWorkflowEvents(summary.workflow_execution_id, after, signal));
           if (workflowRestoreRequestId.current !== requestId) return;
           setAgentEventState(restoredEvents);
         } catch (error) {
@@ -1316,11 +1349,14 @@ export default function Home() {
       controller.signal,
     );
 
+    let observedEvents = EMPTY_AGENT_EVENT_STATE;
     await readAgentWorkflowEventStream(
       response,
       async (event: AgentWorkflowEvent) => {
         if (!isCurrent()) return;
-        setAgentEventState((current) => appendAgentWorkflowEvent(current, event));
+        observedEvents = appendAgentWorkflowEvent(observedEvents, event);
+        setAgentEventState(observedEvents);
+        if (event.event_type === "agent.answer.delta") return;
         if (event.event_type === "agent.workflow.started") {
           try {
             const summary = await getAgentWorkflowSummary(event.workflow_execution_id);
@@ -1378,9 +1414,20 @@ export default function Home() {
       const terminal = await followWorkflowResult({
         signal: controller.signal,
         read: signal => getAgentWorkflowResult(summary.workflow_execution_id, signal),
-        apply: current => {
+        apply: async (current, signal) => {
           result = current;
-          if (isCurrent()) applyAgentWorkflowResult(current, assistantMessage.local_id);
+          if (!isCurrent()) return;
+          applyAgentWorkflowResult(current, assistantMessage.local_id);
+          // Worker POST only acknowledges admission. Observe the very same finite log as on reload.
+          try {
+            observedEvents = await catchUpAgentEvents(summary.workflow_execution_id, observedEvents,
+              after => replayAgentWorkflowEvents(summary.workflow_execution_id, after, signal));
+            if (isCurrent()) setAgentEventState(observedEvents);
+          } catch (error) {
+            if (!signal.aborted && isCurrent()) setErrorMessage(
+              `执行结果已更新，过程记录暂不可用：${error instanceof Error ? error.message : "未知错误"}`,
+            );
+          }
         },
         onError: error => {
           if (!isCurrent()) return;
@@ -1402,7 +1449,10 @@ export default function Home() {
    * Restore route identity separately from the sidebar page so project ownership survives refresh.
    * Restored cancellation is confirmed by the persisted Run, not a local response abort.
    */
-  async function restoreSession(sessionId: string, requestedRun?: RunDetail | null) {
+  async function restoreSession(
+    sessionId: string, requestedRun?: RunDetail | null,
+    onSnapshot?: (snapshot: SubmissionSnapshot) => void,
+  ) {
     const requestId = ++sessionRestoreRequestId.current;
     detachSubmissionView();
     const nextDraftStorageKey = conversationDraftStorageKey(sessionId, workspacePrincipal?.user_id);
@@ -1453,16 +1503,17 @@ export default function Home() {
       setMessageCursor(page.next_cursor);
       setHasMoreMessages(page.has_more);
       restoreRunFacts(latestRun);
+      const hasPersistedAssistant = hasSavedAssistantForLatestTurn(page.items);
+      setResponseCompleted(hasPersistedAssistant);
+      setAssistantSaved(hasPersistedAssistant);
       if (latestRun) {
         await restoreAgentWorkflowForRun(
           latestRun.run_id,
           pendingAssistant?.local_id,
+          onSnapshot,
         );
       }
       if (sessionRestoreRequestId.current !== requestId) return;
-      const hasPersistedAssistant = hasSavedAssistantForLatestTurn(page.items);
-      setResponseCompleted(hasPersistedAssistant);
-      setAssistantSaved(hasPersistedAssistant);
       const localExecution = localExecutions.current.get(sessionId);
       if (localExecution) {
         // Returning to an in-tab execution must restore Stop, not only the busy label.
@@ -1493,7 +1544,7 @@ export default function Home() {
       });
   }
 
-  /** Resume the saved execution parameters; never substitute the current composer selection. */
+  /** Recover the original submission. Only a definite missing receipt permits a keyed write. */
   async function recoverPendingSubmission(pending: PendingSubmission) {
     if (recoveringSubmissions.current.has(pending.id)) return;
     recoveringSubmissions.current.add(pending.id);
@@ -1505,42 +1556,52 @@ export default function Home() {
         saved = { ...saved, sessionId: session.session_id };
         savePendingSubmission(window.localStorage, saved);
       }
-      const turn = await createConversationTurn(saved.sessionId!, {
-        content_text: saved.input, file_ids: saved.fileIds, idempotency_key: saved.turnKey,
+      const sessionId = saved.sessionId!;
+      const turn = await findConversationTurn(sessionId, saved.turnKey).catch(error => {
+        if (!(error instanceof NexusApiError && error.status === 404)) throw error;
+        return createConversationTurn(sessionId, {
+          content_text: saved.input, file_ids: saved.fileIds, idempotency_key: saved.turnKey,
+        });
       });
+      const runId = turn.run.run_id;
+      /** Forget only this exact submission when its authoritative terminal snapshot is visible. */
+      function confirm(snapshot: SubmissionSnapshot) {
+        if (isPersistedSubmissionTerminal({run_id: runId, session_id: sessionId}, snapshot)) {
+          finishPendingSubmission(window.localStorage, saved.owner, saved.id);
+        }
+      }
+      confirm(turn.run);
+      let admitted = turn.run.status !== "pending";
+      if (!admitted) {
+        // A queued response and a prepared, not yet submitted turn may both show a pending Run.
+        try {
+          if (saved.mode === "quick") await getQuickResponseEvents(runId, 0);
+          else await getRunAgentWorkflow(runId);
+          admitted = true;
+        } catch (error) {
+          if (!(error instanceof NexusApiError && error.status === 404)) throw error;
+        }
+      }
       if (sessionRestoreRequestId.current === initialView) {
-        window.history.replaceState(null, "", `/c/${saved.sessionId}`);
-        await restoreSession(saved.sessionId!);
+        restoredRouteKey.current = workspaceRouteKey({kind: "conversation", sessionId});
+        window.history.replaceState(null, "", conversationPath(sessionId));
+        if (admitted) await restoreSession(sessionId, undefined, confirm);
       }
-      if (["completed", "failed", "cancelled"].includes(turn.run.status)) {
-        finishPendingSubmission(window.localStorage, saved.owner, saved.id);
-        return;
-      }
-      if (turn.run.status === "pending") {
-        await grantSelectedMemories(turn.run.run_id, saved.memoryDisclosures ?? []);
-      }
+      if (admitted) return;
+      await grantSelectedMemories(runId, saved.memoryDisclosures ?? []);
       if (saved.mode === "quick") {
         const response = await fetch("/api/nexus/responses", {
           method: "POST", headers: {"Content-Type": "application/json", ...browserCsrfHeaders()},
           body: JSON.stringify(quickResponseRequest(saved, turn.run.run_id, turn.message.message_id)),
         });
         if (!response.ok) throw new Error(`原请求恢复失败（${response.status}）`);
-        await readStreamEvents(response, async () => {});
-        const currentRun = await getRun(turn.run.run_id);
-        if (["completed", "failed", "cancelled"].includes(currentRun.status)) {
-          finishPendingSubmission(window.localStorage, saved.owner, saved.id);
-        }
-        if (activeSessionIdValue.current === saved.sessionId) await restoreSession(saved.sessionId!);
-        return;
+        await response.body?.cancel();
+      } else {
+        const response = await openAgentWorkflowStream(runId, saved.workflow);
+        await response.body?.cancel();
       }
-      const response = await openAgentWorkflowStream(turn.run.run_id, saved.workflow);
-      // An existing active execution returns a finite replay; existing polling observes its future.
-      await readAgentWorkflowEventStream(response, async () => {}, { requireTerminalEvent: false });
-      const summary = await getRunAgentWorkflow(turn.run.run_id);
-      if (["completed", "failed", "cancelled", "outcome_unknown"].includes(summary.status)) {
-        finishPendingSubmission(window.localStorage, saved.owner, saved.id);
-      }
-      if (activeSessionIdValue.current === saved.sessionId) await restoreSession(saved.sessionId!);
+      // Once admitted, detach the transport and observe the same durable events as a normal reload.
+      if (sessionRestoreRequestId.current === initialView) await restoreSession(sessionId, undefined, confirm);
     } catch (error) {
       if (sessionRestoreRequestId.current === initialView || activeSessionIdValue.current === pending.sessionId) {
         setErrorMessage(`原请求尚未确认，请勿重复提交。${error instanceof Error ? error.message : "恢复失败"}`);
@@ -2048,8 +2109,22 @@ export default function Home() {
     }
   }
 
+  /** Retire the draft only on confirmed cancellation and invalidate already pending observer reads. */
+  function confirmQuickStop(runId: string) {
+    workflowRecoveryController.current?.abort();
+    workflowRestoreRequestId.current += 1;
+    const text = "本次执行已停止，未生成最终回答。";
+    setMessages(current => current.map(message =>
+      message.run_id === runId && message.role === "assistant" && message.pending
+        ? {...message, content: text, content_preview: text, pending: false, saving: false,
+            cancelled: true, cancellationConfirmed: true, failed: false, progress: undefined}
+        : message));
+  }
+
   /** Explicitly cancel a quick Run before disconnecting; passive disconnection never cancels it. */
   async function handleStop() {
+    if (isCancellingWorkflow) return;
+    const viewId = sessionRestoreRequestId.current;
     const localExecution = activeSessionId ? localExecutions.current.get(activeSessionId) : null;
     const quickRunId = localExecution?.mode === "response" ? localExecution.runId
       : canStopRestoredQuickRun ? run?.run_id : undefined;
@@ -2057,7 +2132,10 @@ export default function Home() {
       setIsCancellingWorkflow(true);
       try {
         const cancelled = await cancelPreparedRun(quickRunId);
+        localExecution?.current?.abort();
+        if (sessionRestoreRequestId.current !== viewId) return;
         setRun(current => current?.run_id === cancelled.run_id ? cancelled : current);
+        if (cancelled.status === "cancelled") confirmQuickStop(quickRunId);
         if (cancelled.status === "cancelled" && workspacePrincipal) {
           for (const saved of readPendingSubmissions(window.localStorage, workspacePrincipal.user_id)) {
             if (saved.mode === "quick" && saved.sessionId === activeSessionId) {
@@ -2065,10 +2143,13 @@ export default function Home() {
             }
           }
         }
-        localExecution?.current?.abort();
       } catch (error) {
-        setErrorMessage(error instanceof Error ? error.message : "停止请求失败，请重试。");
-      } finally { setIsCancellingWorkflow(false); }
+        if (sessionRestoreRequestId.current === viewId) {
+          setErrorMessage(error instanceof Error ? error.message : "停止请求失败，请重试。");
+        }
+      } finally {
+        if (sessionRestoreRequestId.current === viewId) setIsCancellingWorkflow(false);
+      }
       return;
     }
     if (localExecution && (localExecution.preparing || localExecution.mode === "response")) {
@@ -2165,6 +2246,7 @@ export default function Home() {
     let submittedSessionId: string | null = null;
     let pendingSubmission: PendingSubmission | null = null;
     let hasSavedQuickMessage = false;
+    let observeQuickAfterDisconnect = false;
     let syncNotificationSessionId = activeSessionId;
 
     /** Preserve the current view and sidebar; never navigate after a switch or a new draft. */
@@ -2313,6 +2395,8 @@ export default function Home() {
           : message,
       ));
       submittedRunId = createdRun.run_id;
+      // A durable turn has a stable address even before the first provider fragment.
+      keepSubmittedConversation(true);
       executionRequest.runId = createdRun.run_id;
       view.setRun(createdRun);
       if (uploadController.signal.aborted) {
@@ -2349,6 +2433,7 @@ export default function Home() {
       }
 
       const responseController = new AbortController();
+      let visibleRound: string | null = null;
       executionRequest.preparing = false;
       executionRequest.current = responseController;
       if (isCurrent()) activeRequestController.current = responseController;
@@ -2391,7 +2476,19 @@ export default function Home() {
           latestReasoningBlocks.current = nextReasoningBlocks;
           scheduleAssistantProjection(assistantMessage.local_id);
         }
+        if (event.type === "response.tool.progress" && typeof data.tool_call_count === "number") {
+          latestAssistantText.current = "";
+          const progress = `已调用 ${data.tool_call_count} 次工具 · 生成中`;
+          view.setMessages(current => current.map(item =>
+            item.local_id === assistantMessage.local_id && item.pending
+              ? {...item, content: "", content_preview: "", progress} : item));
+        }
         if (event.type === "response.text.delta" && data.delta) {
+          const source = typeof data.source_attempt_id === "string" ? data.source_attempt_id : eventAttemptId;
+          if (source && source !== visibleRound) {
+            visibleRound = source;
+            latestAssistantText.current = "";
+          }
           latestAssistantText.current += data.delta;
           scheduleAssistantProjection(assistantMessage.local_id);
         }
@@ -2496,6 +2593,11 @@ export default function Home() {
       try {
         await readStreamEvents(response, applyResponseEvent);
       } catch (streamError) {
+        if (pendingSubmission?.mode === "quick" && !responseController.signal.aborted) {
+          // A whole-turn cursor cannot be used in the first Attempt's event namespace.
+          observeQuickAfterDisconnect = true;
+          return;
+        }
         const responseAttemptId = activeResponseAttemptId.current;
         if (responseController.signal.aborted || !responseAttemptId) throw streamError;
         await replayCommittedStreamEvents(
@@ -2535,7 +2637,7 @@ export default function Home() {
         );
       }
     } finally {
-      if (submittedMode !== "agent" && submittedRunId &&
+      if (!observeQuickAfterDisconnect && submittedMode !== "agent" && submittedRunId &&
           sessionRestoreRequestId.current === submissionRestoreRequestId) {
         // A failed/aborted SSE stream is not proof that server cleanup has finished.
         // Follow the whole Run until cleanup commits, without starting another request.
@@ -2572,7 +2674,9 @@ export default function Home() {
       if (syncNotificationSessionId) {
         publishConversationSyncEvent("submission-finished", syncNotificationSessionId);
       }
-      if (ownsExecution && !isCurrent() && submittedSessionId === activeSessionIdValue.current) {
+      if (observeQuickAfterDisconnect && isCurrent() && submittedSessionId) {
+        await restoreSession(submittedSessionId, undefined, confirmSubmission);
+      } else if (ownsExecution && !isCurrent() && submittedSessionId === activeSessionIdValue.current) {
         void restoreSessionHandler.current(submittedSessionId!);
       }
       // A saved quick reply still has a stable address if the following Run read failed.
@@ -2608,19 +2712,16 @@ export default function Home() {
     }
   }
 
-  const statusLabel = agentWorkflow
-    ? agentWorkflowStatusLabel(agentWorkflow.status)
-    : isSending
-      ? "生成中"
-      : assistantSaveFailed
-        ? "保存失败"
-        : assistantSaved
-          ? lastAssistantMessage?.truncated ? "已截断并保存" : "已保存"
-          : responseCompleted
-            ? "已生成，待保存"
-            : run?.status === "failed"
-              ? "失败"
-              : "等待运行";
+  /** Use the same authoritative state in the inspector after a reload as during live submission. */
+  function quickStatusLabel() {
+    if (run && ["failed", "cancel_requested", "cancelled"].includes(run.status)) return runStatusLabel(run.status);
+    if (assistantSaveFailed) return "保存失败";
+    if (assistantSaved) return lastAssistantMessage?.truncated ? "已截断并保存" : "已保存";
+    if (responseCompleted) return "已生成，待保存";
+    if (lastAssistantMessage?.pending && lastAssistantMessage.progress) return lastAssistantMessage.progress;
+    return isSending ? "生成中" : run ? runStatusLabel(run.status) : "等待运行";
+  }
+  const statusLabel = agentWorkflow ? agentWorkflowStatusLabel(agentWorkflow.status) : quickStatusLabel();
 
   /** Revoke the current browser session before returning to the login boundary. */
   async function handleLogout() {
@@ -2889,7 +2990,7 @@ export default function Home() {
                       <div className="assistant-avatar"><span /></div>
                       <div>
                         <strong>NexusPilot</strong>
-                        <small><i className={message.failed || message.cancelled || message.saveFailed || message.truncated ? "failed-dot" : ""} /> {message.cancelled ? cancelledMessageStatusLabel(message.cancellationConfirmed) : message.saveFailed ? "已生成 · 保存失败" : message.failed ? (message.agentWorkflow ? "工作流失败" : "生成失败") : message.pending ? (message.agentWorkflow ? "Agent Workflow 运行中" : "生成中") : message.saving ? "已生成 · 正在保存" : message.truncated ? "达到输出上限 · 已保存部分回复" : message.agentWorkflow ? "工作流已完成" : "已完成"}</small>
+                        <small><i className={message.failed || message.cancelled || message.saveFailed || message.truncated ? "failed-dot" : ""} /> {message.cancelled ? cancelledMessageStatusLabel(message.cancellationConfirmed) : message.saveFailed ? "已生成 · 保存失败" : message.failed ? (message.agentWorkflow ? "工作流失败" : "生成失败") : message.pending ? (message.agentWorkflow ? "Agent Workflow 运行中" : message.progress ?? "生成中") : message.saving ? "已生成 · 正在保存" : message.truncated ? "达到输出上限 · 已保存部分回复" : message.agentWorkflow ? "工作流已完成" : "已完成"}</small>
                       </div>
                     </div>
                     <div className="assistant-content">
@@ -2900,12 +3001,18 @@ export default function Home() {
                         />
                       ))}
                       {message.agentWorkflow && message.run_id === run?.run_id && (
-                        <AgentWorkflowActivityFeed events={agentEventState.events} />
+                        <AgentWorkflowActivityFeed events={agentEventState.events} cancelled={message.cancelled} />
                       )}
-                      {message.agentWorkflow && message.pending ? (
+                      {message.agentWorkflow && message.pending && message.run_id === run?.run_id &&
+                        agentEventState.draft?.text ? (
+                        <div aria-label="回答草稿">
+                          <p className="stream-note">回答草稿 · 尚未定稿</p>
+                          <MarkdownContent content={agentEventState.draft.text} />
+                        </div>
+                      ) : message.agentWorkflow && message.pending ? (
                         <div className="agent-answer-pending" role="status">
                           <span className="typing-line" aria-hidden="true"><span /><span /><span /></span>
-                          <span>正在生成最终回答…</span>
+                          <span>{agentWorkflow?.status === "waiting_for_input" ? "等待你的回复" : "正在处理任务…"}</span>
                         </div>
                       ) : message.content ? (
                         <MarkdownContent
@@ -2982,7 +3089,10 @@ export default function Home() {
               )}
               {!isActiveSessionBusyInAnotherTab && isPersistedConversationExecutionActive && !isSending && (
                 <p className="composer-sync-note" role="status">
-                  此会话的执行状态尚未确认结束；暂不可重复提交，请在运行详情中查看状态。
+                  {agentWorkflow?.status === "waiting_for_input" || lastAssistantMessage?.progress === "等待你的回复"
+                    ? "请先回复当前任务的问题，或停止执行。"
+                    : showStopAction ? "正在接收后台进度。切换对话不会停止执行。"
+                    : "正在确认此会话的执行状态，请勿重复提交。"}
                 </p>
               )}
               <PendingUploadFiles
@@ -3007,12 +3117,12 @@ export default function Home() {
                     <span>执行</span>
                     <CompactSelect
                       label="工作 Agent 最大并行数"
-                      value={String(maxParallelAgents)}
+                      value={String(runningAgent?.max_parallel_agents ?? maxParallelAgents)}
                       options={[
                         { value: "1", label: "串行" },
                         { value: "2", label: "并行 2" },
                       ]}
-                      disabled={isSending}
+                      disabled={showStopAction}
                       onChange={(value) => setMaxParallelAgents(value === "2" ? 2 : 1)}
                     />
                   </div>
@@ -3020,13 +3130,13 @@ export default function Home() {
                     <span>审核</span>
                     <CompactSelect
                       label="Agent 审核策略"
-                      value={reviewPolicy}
+                      value={runningAgent?.review_policy ?? reviewPolicy}
                       options={[
                         { value: "always", label: "始终审核" },
                         { value: "on_verification_failure", label: "失败时审核" },
                         { value: "never", label: "不审核" },
                       ]}
-                      disabled={isSending}
+                      disabled={showStopAction}
                       onChange={(value) => setReviewPolicy(value as ReviewPolicy)}
                     />
                   </div>
@@ -3036,14 +3146,14 @@ export default function Home() {
                   <div className="composer-mode-row" aria-label="执行模式">
                     <button
                       className={executionMode === "response" ? "active" : ""}
-                      disabled={isSending}
+                      disabled={showStopAction}
                       onClick={() => setExecutionMode("response")}
                     >
                       快速回复
                     </button>
                     <button
                       className={executionMode === "agent" ? "active" : ""}
-                      disabled={isSending}
+                      disabled={showStopAction}
                       onClick={() => setExecutionMode("agent")}
                     >
                       Agent
@@ -3186,7 +3296,11 @@ export default function Home() {
           <div className="run-state">
             <div className={`status-emblem ${evidenceRun?.status === "failed" || evidenceWorkflow?.status === "failed" || evidenceWorkflow?.status === "outcome_unknown" ? "is-failed" : ""}`}>{evidenceRun?.status === "failed" || evidenceWorkflow?.status === "failed" || evidenceWorkflow?.status === "outcome_unknown" ? "!" : evidenceRun ? "✓" : "·"}</div>
             <div className="run-state-copy">
-              <strong>{evidenceWorkflow ? agentWorkflowStatusLabel(evidenceWorkflow.status) : isInspectingHistoricalRun ? evidenceRun?.status === "completed" ? "响应已保存" : evidenceRun?.status === "failed" ? "生成失败" : evidenceRun?.status === "cancelled" ? "已取消" : evidenceRun ? "运行处理中" : "等待证据" : isSending ? "生成进行中" : evidenceRun?.status === "failed" ? "生成失败" : assistantSaveFailed ? "响应已生成，保存失败" : assistantSaved ? lastAssistantMessage?.truncated ? "响应达到上限，部分内容已保存" : "响应已保存" : responseCompleted ? "响应已完成，待保存" : evidenceRun ? "运行已创建" : "等待首次运行"}</strong>
+              <strong>{evidenceWorkflow ? agentWorkflowStatusLabel(evidenceWorkflow.status)
+                : isInspectingHistoricalRun ? evidenceRun ? runStatusLabel(evidenceRun.status) : "等待证据"
+                : assistantSaveFailed ? "响应已生成，保存失败"
+                : assistantSaved ? lastAssistantMessage?.truncated ? "响应达到上限，部分内容已保存" : "响应已保存"
+                : evidenceRun || isSending ? statusLabel : "等待首次运行"}</strong>
               {isInspectingHistoricalRun && <p>所选回复的只读快照，不改变当前工作台</p>}
             </div>
             {evidenceRun && <time>{formatTime(evidenceRun.updated_at)}</time>}

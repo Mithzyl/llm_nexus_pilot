@@ -26,6 +26,16 @@ import {
 } from "../lib/agent-workflow-view";
 import type { AgentWorkflowEvent, AgentWorkflowNodeResult, AgentWorkflowSummary } from "../lib/types";
 
+/** A saved cancellation takes precedence even before the final activity page arrives. */
+test("does not show a stale running tool as the latest status after stop", () => {
+  const markup = renderToStaticMarkup(createElement(AgentWorkflowActivityFeed, {
+    events: [activityEvent(1, "node", "running", "已记录 1 次工具调用，Agent 继续处理")],
+    cancelled: true,
+  }));
+  assert.doesNotMatch(markup, /继续处理/);
+  assert.match(markup, /已取消/);
+});
+
 /** Server-confirmed cancellation must not claim that its final state is still pending. */
 test("distinguishes confirmed cancellation from a locally aborted response", () => {
   assert.equal(cancelledMessageStatusLabel(true), "已取消");

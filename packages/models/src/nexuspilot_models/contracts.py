@@ -464,6 +464,7 @@ class StreamEventType(StrEnum):
     STARTED = "response.started"
     TEXT_DELTA = "response.text.delta"
     TOOL_CALL_DELTA = "response.tool_call.delta"
+    TOOL_PROGRESS = "response.tool.progress"
     REASONING_STARTED = "reasoning.started"
     REASONING_RAW_DELTA = "reasoning.raw.delta"
     REASONING_SUMMARY_DELTA = "reasoning.summary.delta"

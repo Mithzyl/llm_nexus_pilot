@@ -33,7 +33,11 @@ def install_interaction_tools(tools):
     name = "request_user_input"
     retained = tuple(tool for tool in tools.catalog.entries if tool.name != name)
     eligible = bool(
-        (tools.db.info.get("quick_response_claim") or tools.db.info.get("workflow_execution_claim"))
+        get_settings().workflow_execution_backend == "worker"
+        and (
+            tools.db.info.get("quick_response_claim")
+            or tools.db.info.get("workflow_execution_claim")
+        )
         and get_settings().memory_encryption_key
     )
     entries = (

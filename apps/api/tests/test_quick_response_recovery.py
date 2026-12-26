@@ -12,7 +12,64 @@ from nexuspilot_api.models.quick_response import QuickResponseExecution
 from nexuspilot_api.services.quick_response_ownership import claim_response, verify_response_claim
 
 
-@pytest.mark.parametrize("boundary", ["tool", "final", "unknown_model", "changed_tools"])
+async def test_inline_quick_disconnect_is_only_an_observer(
+    client,
+    test_database_session_factory,
+    monkeypatch,
+):
+    """Disconnect during generation; the same accepted turn finishes exactly once."""
+    import asyncio
+
+    from conftest import fake_price_catalog
+    from sqlalchemy import select
+    from test_agent_workflows import scripted_registry
+    from test_conversation_file_context import prepare_conversation_file
+    from test_response_file_tools import QuickFileProvider
+
+    from nexuspilot_api.core.config import get_settings
+    from nexuspilot_api.routers.responses import post_response
+    from nexuspilot_api.schemas.responses import ResponsesRequest
+    from nexuspilot_api.services.model_response_service import ModelInvocationService
+
+    monkeypatch.setattr(get_settings(), "workflow_execution_backend", "inline")
+    owner, _, _, turn = await prepare_conversation_file(client)
+    provider = QuickFileProvider()
+    request = ResponsesRequest(
+        run_id=turn["run"]["run_id"],
+        current_user_message_id=turn["message"]["message_id"],
+        provider="openai",
+        model="test-model",
+        input="Read attachment",
+        stream=True,
+        idempotency_key="inline-observer-key",
+    )
+    async with test_database_session_factory() as db:
+        db.info["authorized_user_id"] = owner
+        service = ModelInvocationService(
+            registry=scripted_registry(provider),
+            prices=fake_price_catalog(),
+            db_session=db,
+            storage=db.body_storage,
+        )
+        response = await post_response(request, service, test_database_session_factory)
+        await asyncio.wait_for(anext(response.body_iterator), 5)
+        await response.body_iterator.aclose()
+    async with asyncio.timeout(5):
+        while True:
+            async with test_database_session_factory() as db:
+                execution = await db.scalar(select(QuickResponseExecution))
+                assert execution is not None
+                if execution.status == "completed":
+                    assert execution.assistant_message_id
+                    break
+                assert execution.status in {"queued", "running"}
+            await asyncio.sleep(0.02)
+    assert len(provider.requests) == 3
+
+
+@pytest.mark.parametrize(
+    "boundary", ["tool", "final", "unknown_model", "changed_tools", "inline_loss"]
+)
 async def test_quick_crash_reuses_completed_calls(
     client, test_database_session_factory, monkeypatch, boundary
 ):
@@ -36,7 +93,7 @@ async def test_quick_crash_reuses_completed_calls(
 
     owner, _, _, turn = await prepare_conversation_file(client)
     provider = QuickFileProvider()
-    if boundary in {"unknown_model", "changed_tools"}:
+    if boundary in {"unknown_model", "changed_tools", "inline_loss"}:
 
         async def lose_provider_response(request):
             """Leave a dispatched attempt without a committed provider result."""
@@ -93,7 +150,8 @@ async def test_quick_crash_reuses_completed_calls(
     registry = scripted_registry(provider)
     with pytest.raises(ConsumerCrash):
         await execute_quick_response(
-            test_database_session_factory, storage, registry, fake_price_catalog(), identity
+            test_database_session_factory, storage, registry, fake_price_catalog(), identity,
+            inline=boundary == "inline_loss",
         )
     if boundary == "changed_tools":
         async def no_tools(*args):
@@ -110,12 +168,17 @@ async def test_quick_crash_reuses_completed_calls(
             .values(lease_expires_at=utc_now() - timedelta(seconds=1))
         )
         await db.commit()
-    await execute_quick_response(
-        test_database_session_factory, storage, registry, fake_price_catalog(), identity
-    )
+    if boundary == "inline_loss":
+        from nexuspilot_api.services.model_attempt_recovery import reconcile_interrupted_executions
+
+        assert await reconcile_interrupted_executions(test_database_session_factory) == 1
+    else:
+        await execute_quick_response(
+            test_database_session_factory, storage, registry, fake_price_catalog(), identity
+        )
     async with test_database_session_factory() as db:
         record = await db.get(QuickResponseExecution, identity)
-        if boundary in {"unknown_model", "changed_tools"}:
+        if boundary in {"unknown_model", "changed_tools", "inline_loss"}:
             assert record.status == "outcome_unknown"
             assert record.assistant_message_id is None
             assert len(provider.requests) == 1

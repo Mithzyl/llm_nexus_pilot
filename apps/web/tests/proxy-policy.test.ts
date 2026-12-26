@@ -89,6 +89,8 @@ test("allows only the UI resource and method combinations", () => {
   assert.equal(isAllowedProxyRoute("GET", ["sessions", "session-1", "latest-run"]), true);
   assert.equal(isAllowedProxyRoute("POST", ["runs", "run-1", "agent-workflows"]), true);
   assert.equal(isAllowedProxyRoute("GET", ["runs", "run-1", "agent-workflow"]), true);
+  assert.equal(isAllowedProxyRoute("GET", ["runs", "run-1", "quick-response", "events"]), true);
+  assert.equal(isAllowedProxyRoute("POST", ["runs", "run-1", "quick-response", "events"]), false);
   assert.equal(isAllowedProxyRoute("GET", ["agent-workflows", "workflow-1"]), true);
   assert.equal(isAllowedProxyRoute("GET", ["agent-workflows", "workflow-1", "result"]), true);
   assert.equal(isAllowedProxyRoute("GET", ["agent-workflows", "workflow-1", "nodes"]), true);

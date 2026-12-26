@@ -53,7 +53,7 @@ export function agentWorkflowStatusLabel(status: AgentWorkflowStatus): string {
   const labels: Record<AgentWorkflowStatus, string> = {
     pending: "等待执行",
     running: "正在运行",
-    waiting_for_input: "等待输入（当前版本不可操作）",
+    waiting_for_input: "等待你的回复",
     completed: "已完成",
     failed: "失败",
     cancelled: "已取消",
@@ -219,8 +219,10 @@ function AgentNodeToolSummary({ node }: { node: AgentWorkflowNodeResult }) {
   </section>;
 }
 
-/** Render the latest activity by default and preserve the full collapsible timeline. */
-export function AgentWorkflowActivityFeed({ events }: { events: AgentWorkflowEvent[] }) {
+/** Preserve history when expanded; a confirmed stop overrides stale collapsed progress. */
+export function AgentWorkflowActivityFeed({ events, cancelled }: {
+  events: AgentWorkflowEvent[]; cancelled?: boolean;
+}) {
   const [isExpanded, setIsExpanded] = useState(false);
   const activityTimelineId = useId();
   const activities = groupAgentToolCallActivities(selectAgentWorkflowActivityTimeline(events));
@@ -246,7 +248,9 @@ export function AgentWorkflowActivityFeed({ events }: { events: AgentWorkflowEve
         <i aria-hidden="true">{isExpanded ? "−" : "+"}</i>
       </button>
       <ol id={activityTimelineId} aria-live="polite" aria-atomic="false">
-        {visibleActivities.map((activity, index) => {
+        {cancelled && !isExpanded && latestActivity.phase === "running" ? (
+          <li data-phase="cancelled" data-latest="true"><i aria-hidden="true" /><span>工作流已取消</span></li>
+        ) : visibleActivities.map((activity, index) => {
           const previousActivity = visibleActivities[index - 1];
           const activityTime = formatAgentActivityTime(activity.occurredAt);
           const showTime =

@@ -241,6 +241,8 @@ def _workflow_summary(
         workflow_name=workflow.workflow_name,
         workflow_version=workflow.workflow_version,
         execution_profile=workflow.execution_profile,
+        review_policy=workflow.review_policy,
+        max_parallel_agents=workflow.max_parallel_agents,
         status=workflow.status,
         version=workflow.version,
         snapshot_version=workflow.snapshot_version,
@@ -314,7 +316,11 @@ def _node_result(
 
 
 def _event_read(event: LlmAgentWorkflowEvent) -> AgentWorkflowEventRead:
-    """Map one immutable event row to the public replay contract."""
+    """Keep the sequence of legacy untyped deltas without exposing possible protocol JSON."""
+
+    payload = event.public_payload_json
+    if event.event_type == "agent.answer.delta" and not payload.get("draft_id"):
+        payload = {}
 
     return AgentWorkflowEventRead(
         event_id=event.event_id,
@@ -327,7 +333,7 @@ def _event_read(event: LlmAgentWorkflowEvent) -> AgentWorkflowEventRead:
         node_status=event.node_status,
         occurred_at=event.occurred_at,
         public_summary=event.public_summary,
-        public_payload=event.public_payload_json,
+        public_payload=payload,
         trace_id=event.trace_id,
     )
 

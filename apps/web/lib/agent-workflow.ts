@@ -42,6 +42,8 @@ const TERMINAL_WORKFLOW_EVENTS = new Set([
 ]);
 const WORKFLOW_EVENT_TYPES = new Set([
   "agent.workflow.started",
+  "agent.answer.delta",
+  "agent.draft.continuation.requested",
   "agent.workflow.completed",
   "agent.workflow.failed",
   "agent.workflow.cancelled",
@@ -83,6 +85,7 @@ const NODE_STATUSES = new Set([
 
 export type AgentWorkflowEventState = {
   events: AgentWorkflowEvent[];
+  draft?: { id: string; text: string };
   lastSequence: number;
   hasGap: boolean;
 };
@@ -155,17 +158,48 @@ export function parseAgentWorkflowSseBlock(block: string): AgentWorkflowEvent | 
   }
 }
 
-/** Append one monotonic workflow event while retaining evidence of any missing sequence. */
+/** Track the public draft separately from activity history and never join distinct generations. */
 export function appendAgentWorkflowEvent(
   state: AgentWorkflowEventState,
   event: AgentWorkflowEvent,
 ): AgentWorkflowEventState {
   if (event.event_sequence <= state.lastSequence) return state;
+  const hasGap = state.hasGap || event.event_sequence > state.lastSequence + 1;
+  const fragment = event.event_type === "agent.answer.delta";
+  const { draft_id: id, text_delta: text, node_key: node } = event.public_payload;
+  let draft = state.draft;
+  if (hasGap || TERMINAL_WORKFLOW_EVENTS.has(event.event_type) ||
+      event.event_type === "agent.workflow.refinement.requested" ||
+      event.event_type === "agent.draft.continuation.requested" ||
+      (node === "general_agent" && ["agent.node.started", "agent.node.progress"].includes(event.event_type))) {
+    draft = undefined;
+  } else if (fragment && event.workflow_status === "running" && typeof id === "string" && id && typeof text === "string") {
+    draft = {id, text: (draft?.id === id ? draft.text : "") + text};
+  }
   return {
-    events: [...state.events, event],
+    events: fragment ? state.events : [...state.events, event],
+    draft,
     lastSequence: event.event_sequence,
-    hasGap: state.hasGap || event.event_sequence > state.lastSequence + 1,
+    hasGap,
   };
+}
+
+/** Read finite pages from the committed cursor; retry a broken live sequence from the start. */
+export async function catchUpAgentEvents(
+  workflowId: string,
+  previous: AgentWorkflowEventState,
+  load: (after: number) => Promise<Response>,
+): Promise<AgentWorkflowEventState> {
+  let next = previous.hasGap ? {events: [], lastSequence: 0, hasGap: false} : previous;
+  while (true) {
+    const after = next.lastSequence;
+    await readAgentWorkflowEventStream(await load(after), event => {
+      if (event.workflow_execution_id !== workflowId) throw new Error("工作流事件归属不一致。");
+      next = appendAgentWorkflowEvent(next, event);
+    }, {requireTerminalEvent: false});
+    // The workflow replay API returns at most 1,000 events, not a live subscription.
+    if (next.lastSequence - after < 1000 || next.hasGap) return next;
+  }
 }
 
 /** Read live or finite Agent Workflow SSE without treating replay EOF as completion. */

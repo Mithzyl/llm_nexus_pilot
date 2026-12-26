@@ -3,16 +3,36 @@
 from collections.abc import AsyncIterator
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query, Response
 from fastapi.responses import StreamingResponse
 
 from nexuspilot_api.core.dependencies import ModelInvocationServiceDependency
 from nexuspilot_api.infrastructure.database import get_database_session_factory
-from nexuspilot_api.schemas.responses import ResponsesRequest, ResponsesResult
+from nexuspilot_api.routers.common import DatabaseSessionDependency, ObjectStorageDependency
+from nexuspilot_api.schemas.responses import (
+    QuickResponseProgress,
+    ResponsesRequest,
+    ResponsesResult,
+)
 from nexuspilot_api.services.default_model import resolve_response_model
+from nexuspilot_api.services.quick_response_observer import read_quick_progress
 from nexuspilot_api.services.response_run_lifecycle import ConversationResponseService
 
 router = APIRouter(tags=["responses"])
+
+
+@router.get("/runs/{run_id}/quick-response/events")
+async def get_quick_response_events(
+    run_id: str,
+    response: Response,
+    db: DatabaseSessionDependency,
+    storage: ObjectStorageDependency,
+    after_sequence: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
+) -> QuickResponseProgress:
+    """Read a saved turn without admitting a request, selecting a model or acquiring execution."""
+    response.headers["Cache-Control"] = "private, no-store"
+    return await read_quick_progress(db, storage, run_id, after_sequence, limit)
 
 
 @router.post("/responses", response_model=None)
@@ -24,12 +44,12 @@ async def post_response(
     """Pin the default before inline execution or on first durable admission, never on replay."""
 
     if (
-        getattr(getattr(service, "settings", None), "workflow_execution_backend", None) == "worker"
-        and payload.stream
+        payload.stream
         and payload.current_user_message_id
         and payload.idempotency_key
         and not payload.task_id
         and not payload.tools
+        and service.db_session.info.get("authorized_user_id")
     ):
         from nexuspilot_api.services.quick_response_observer import observe_quick_response
         from nexuspilot_api.services.quick_response_submission import accept_quick_response
@@ -38,6 +58,25 @@ async def post_response(
         accepted = await accept_quick_response(
             service.db_session, service.storage, owner, payload, registry=service.registry
         )
+        if service.settings.workflow_execution_backend == "inline" and accepted.status == "queued":
+            from nexuspilot_api.features.agent_runtime.services.workflow_execution_tasks import (
+                workflow_execution_tasks,
+            )
+            from nexuspilot_api.services.quick_response_worker import execute_quick_response
+
+            # Use a fresh session and the same SQL lease as an independent Worker, never the
+            # request task. A replayed POST only attaches to the existing execution identity.
+            workflow_execution_tasks.start(
+                f"quick:{accepted.response_execution_id}",
+                execute_quick_response(
+                    factory,
+                    service.storage,
+                    service.registry,
+                    service.prices,
+                    accepted.response_execution_id,
+                    inline=True,
+                ),
+            )
 
         async def durable_events():
             """Deliver saved events; closing this HTTP iterator never stops the Worker."""

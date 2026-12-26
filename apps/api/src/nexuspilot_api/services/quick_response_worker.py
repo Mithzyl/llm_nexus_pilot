@@ -41,9 +41,10 @@ async def finish_interrupted_response(db, execution_id, *, cancelled):
     await db.commit()
 
 
-async def execute_quick_response(factory, storage, registry, prices, execution_id):
-    """Own an expiring lease, heartbeat during provider waits and fence superseded consumers."""
-    claim = await claim_response(factory, execution_id, "quick-" + str(uuid.uuid4()))
+async def execute_quick_response(factory, storage, registry, prices, execution_id, *, inline=False):
+    """Fence execution independently of observation; identify inline leases for crash cleanup."""
+    owner = ("inline-quick-" if inline else "quick-") + str(uuid.uuid4())
+    claim = await claim_response(factory, execution_id, owner)
     if claim is None:
         return False
     task = asyncio.create_task(_execute_claim(factory, storage, registry, prices, claim))

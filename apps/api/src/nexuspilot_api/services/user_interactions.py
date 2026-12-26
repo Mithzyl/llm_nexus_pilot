@@ -220,7 +220,7 @@ async def resume_execution(db, run_id):
 
 
 async def cancel_interactions(db, run_id):
-    """Cancel pending questions inside the caller's Run-cancellation transaction."""
+    """Close waits and unclaimed quick submissions in the same transaction as their Run."""
     rows = list(
         await db.scalars(
             select(UserInteraction)
@@ -234,9 +234,12 @@ async def cancel_interactions(db, run_id):
         tool = await db.get(LlmModelToolCall, row.tool_call_id)
         tool.status, tool.completed_at = "cancelled", utc_now()
     quick = await db.scalar(
-        select(QuickResponseExecution).where(QuickResponseExecution.run_id == run_id)
+        select(QuickResponseExecution)
+        .where(QuickResponseExecution.run_id == run_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
-    if quick and quick.status == "waiting_for_input":
+    if quick and quick.status in {"queued", "waiting_for_input"}:
         quick.status = "cancelled"
 
 

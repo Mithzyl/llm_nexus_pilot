@@ -19,6 +19,27 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator,
 from nexuspilot_api.schemas.context_builds import RuntimeContextSourceReferences
 
 
+class QuickResponseFragment(BaseModel):
+    """Advance over every committed event but expose only user-facing text and its model round."""
+
+    sequence: int
+    attempt_id: str | None
+    text_delta: str | None
+    tool_boundary: bool
+
+
+class QuickResponseProgress(BaseModel):
+    """One finite, read-only page of a conversation response, independent of its HTTP submitter."""
+
+    run_id: str
+    response_execution_id: str
+    status: str
+    tool_call_count: int
+    items: list[QuickResponseFragment]
+    through_sequence: int
+    has_more: bool
+
+
 class ResponsesRequest(BaseModel):
     """Accept the platform default or an explicit provider/model pair for a workspace response."""
 

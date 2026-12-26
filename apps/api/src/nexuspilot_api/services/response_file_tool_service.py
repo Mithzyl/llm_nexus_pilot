@@ -282,6 +282,20 @@ class ResponseFileToolService:
                                 attempt_id=response.id, call=call, offered_versions=versions
                             )
                     self.records.append(record)
+                    if payload.stream:
+                        # A committed tool boundary ends the preceding preview. No tool arguments
+                        # or output belong to a public answer fragment.
+                        yield await self._publish(
+                            StreamEvent(
+                                type=StreamEventType.TOOL_PROGRESS,
+                                sequence=1,
+                                data={
+                                    "attempt_id": response.id,
+                                    "tool_call_count": len(self.records),
+                                },
+                            ),
+                            payload,
+                        )
                     if not self.progress.observe(call.name, call.arguments, record.output_json):
                         raise InvalidRequestError(
                             "文件工具重复返回相同证据或持续搜索无结果，已停止继续调用。"
