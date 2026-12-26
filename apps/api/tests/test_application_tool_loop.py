@@ -46,6 +46,73 @@ def app_headers(app_id="retail", user="u1"):
     }
 
 
+async def test_app_uses_server_model_and_keeps_it_on_replay(
+    client, configured_application, monkeypatch, test_database_session_factory
+):
+    """Pin legacy defaults, replay without dispatch, and let explicit platform selection win."""
+    from pydantic import SecretStr
+    from sqlalchemy import select
+
+    from nexuspilot_api.models import LlmAgentWorkflowExecution
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "default_model_pool", None)
+    monkeypatch.setattr(settings, "default_model", "openai/test-model")
+    config = json.loads(settings.app_tools_json.get_secret_value())
+    app_id = "personal_assistant"
+    headers = app_headers(app_id)
+    payload = general_payload("never")
+    initial_bindings = payload.pop("role_bindings")
+    provider = GeneralProvider()
+    app.dependency_overrides[get_provider_registry] = lambda: scripted_registry(provider)
+
+    created = await client.post("/api/v1/app/runs", headers=headers, json={"user_request": "Hello"})
+    assert created.status_code == 201
+    run_id = created.json()["run_id"]
+    path = f"/api/v1/app/runs/{run_id}/agent-workflows"
+    config[app_id]["workflow_role_bindings"] = initial_bindings
+    config[app_id]["workflow_reasoning"] = {"effort": "high"}
+    monkeypatch.setattr(settings, "app_tools_json", SecretStr(json.dumps(config)))
+    first = await client.post(path, headers=headers, json=payload)
+    assert first.status_code == 201, first.text
+    assert first.json()["status"] == "completed"
+    async with test_database_session_factory() as session:
+        workflow = await session.scalar(select(LlmAgentWorkflowExecution).where(
+            LlmAgentWorkflowExecution.run_id == run_id
+        ))
+        assert workflow.role_bindings_json["controller"]["model"] == (
+            initial_bindings["controller"]["model"]
+        )
+        assert workflow.request_json["reasoning"] == {"enabled": True, "effort": "high"}
+    calls = len(provider.requests)
+    assert calls == 1
+    assert provider.requests[0].reasoning.effort.value == "high"
+
+    config[app_id]["workflow_role_bindings"]["controller"]["model"] = "changed-model"
+    config[app_id]["workflow_reasoning"] = {"effort": "low"}
+    monkeypatch.setattr(settings, "app_tools_json", SecretStr(json.dumps(config)))
+    replay = await client.post(path, headers=headers, json=payload)
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["workflow_execution_id"] == first.json()["workflow_execution_id"]
+    assert len(provider.requests) == calls
+
+    # The private binding now points to a missing model; an explicit platform choice
+    # must use the catalog instead and still reject mixed model-selection formats.
+    created = await client.post("/api/v1/app/runs", headers=headers, json={"user_request": "Next"})
+    path = f"/api/v1/app/runs/{created.json()['run_id']}/agent-workflows"
+    explicit = {**payload, "model": "default"}
+    mixed = await client.post(
+        path, headers=headers, json={**explicit, "role_bindings": initial_bindings}
+    )
+    assert mixed.status_code == 422
+    assert len(provider.requests) == calls
+    chosen = await client.post(path, headers=headers, json=explicit)
+    assert chosen.status_code == 201, chosen.text
+    assert chosen.json()["status"] == "completed"
+    assert len(provider.requests) == calls + 1
+    assert provider.requests[-1].model == "test-model"
+
+
 @pytest.mark.parametrize("user,stream", [("u1", False), ("u2", True)])
 @pytest.mark.parametrize("application_id", ["retail", "personal_assistant"])
 async def test_app_run_reuses_loop_and_remote_result(

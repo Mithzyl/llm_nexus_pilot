@@ -34,6 +34,15 @@
 
 ## 1. 准备环境与私有配置
 
+兼容旧应用凭据：在工作流请求同时省略 `role_bindings` 与 `model` 时，Nexus 可以沿用私有配置
+`NEXUSPILOT_APP_TOOLS_JSON` 中该 App 的 `workflow_role_bindings`，配置
+`controller` 的供应商、目录中的模型编号和执行超时。未配置该项或使用平台签发的 App Key 时
+按平台默认模型处理。显式 `"model":"default"` 不使用旧的应用级模型配置。
+启用审阅时同时配置 `reviewer`。API 和 Worker 使用同一套 Nexus 配置及模型目录。
+如需给该 App 的默认模型指定推理强度，可在同一个 App 对象中设置
+`"workflow_reasoning":{"enabled":true,"effort":"high"}`。请求显式提供的推理配置优先。
+工作流首次创建时保存实际绑定和推理配置，重复提交沿用该次保存的默认值。
+
 需要 Linux Docker Engine、Docker Compose、Python 3.10+、受控 SSH 和匹配入口域名／IP 的 TLS 证书。自签证书仅适用于明确接受信任提示的受限使用；公开服务应使用受信任证书。先核对目标主机已有服务和数据，准备访问规则；首版不使用 `docker compose down -v` 更新服务。
 
 从仓库根目录运行以下命令。替换示例域名、证书目录和版本标识：

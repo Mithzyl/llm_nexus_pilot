@@ -39,6 +39,7 @@ from nexuspilot_api.models import LlmAgentWorkflowExecution, LlmModelAttempt, Ll
 def isolated_default(monkeypatch):
     """Do not let a local operator's model selection affect this synthetic catalog."""
     monkeypatch.setattr(get_settings(), "default_model", None)
+    monkeypatch.setattr(get_settings(), "default_model_pool", None)
 
 
 async def onboard(client):

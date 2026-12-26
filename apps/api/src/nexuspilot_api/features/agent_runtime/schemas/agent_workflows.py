@@ -51,8 +51,13 @@ class DefaultAgentBinding(AgentBindingOptions):
     structured_output_mode: Literal["native_schema", "prompted_json"] = "prompted_json"
 
 
-class AgentWorkflowCreate(StrictContract):
-    """Accept logical targets at admission; saved workflows contain resolved role bindings."""
+AgentRole = Literal["controller", "planner", "researcher", "reviewer", "verifier"]
+AgentRoleBindings = dict[AgentRole, AgentModelBinding]
+RequestedRoleBindings = dict[AgentRole, AgentModelBinding | DefaultAgentBinding]
+
+
+class AgentWorkflowParameters(StrictContract):
+    """Describe an Agent's execution policy independently of model selection."""
 
     workflow_name: Literal["model_only", "general_agent"] = "model_only"
     workflow_version: Literal["1.0.0", "1.1.0"] = "1.1.0"
@@ -63,17 +68,13 @@ class AgentWorkflowCreate(StrictContract):
     model: Literal["default"] | None = Field(
         default=None, description="Shorthand for general_agent without role_bindings."
     )
-    role_bindings: dict[
-        Literal["controller", "planner", "researcher", "reviewer", "verifier"],
-        AgentModelBinding | DefaultAgentBinding,
-    ] = Field(default_factory=dict)
     reasoning: ReasoningConfiguration | None = None
     review_policy: Literal["always", "on_verification_failure", "never"] = "always"
     partial_response_policy: Literal["stop", "continue_once"] = "stop"
     application_response_mode: Literal["standard", "caller_processed"] = "standard"
     application_native_tools_enabled: bool = Field(
         default=True,
-        description="Caller processing may disable native tools and use its text protocol only.",
+        description="Caller processing can disable native tools and use its text protocol.",
     )
     application_protocol_instructions: str | None = Field(
         default=None, min_length=1, max_length=16000
@@ -94,6 +95,18 @@ class AgentWorkflowCreate(StrictContract):
     )
     wall_time_limit_ms: int = Field(default=600_000, ge=1_000, le=600_000)
     stream: bool = False
+
+
+class ApplicationAgentWorkflowCreate(AgentWorkflowParameters):
+    """Distinguish omitted App bindings from an explicit request for the platform default."""
+
+    role_bindings: RequestedRoleBindings | None = None
+
+
+class AgentWorkflowCreate(AgentWorkflowParameters):
+    """Accept logical targets at admission; saved workflows contain resolved role bindings."""
+
+    role_bindings: RequestedRoleBindings = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def validate_required_role_bindings(self) -> "AgentWorkflowCreate":

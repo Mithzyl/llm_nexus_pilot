@@ -3,13 +3,22 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
 
 from nexuspilot_api.features.agent_runtime.dependencies import (
     AgentWorkflowExecutionServiceDependency,
 )
-from nexuspilot_api.features.agent_runtime.routers.agent_workflows import router as workflows
+from nexuspilot_api.features.agent_runtime.routers.agent_workflows import (
+    WORKFLOW_CREATE_RESPONSES,
+    post_agent_workflow,
+    workflow_lifecycle_router,
+)
+from nexuspilot_api.features.agent_runtime.schemas.agent_workflows import (
+    AgentWorkflowCreate,
+    AgentWorkflowResultRead,
+    ApplicationAgentWorkflowCreate,
+)
 from nexuspilot_api.features.identity.models.applications import (
     Application,
     ApplicationUserMapping,
@@ -287,8 +296,69 @@ async def require_hosted_management(
             raise HTTPException(403, "Run does not allow hosted memory")
 
 
-# Reuse JSON, SSE, replay and result handlers instead of creating an App-specific loop.
-router.include_router(workflows)
+@router.post(
+    "/runs/{run_id}/agent-workflows",
+    response_model=AgentWorkflowResultRead,
+    status_code=201,
+    responses=WORKFLOW_CREATE_RESPONSES,
+)
+async def post_application_workflow(
+    run_id: str,
+    payload: ApplicationAgentWorkflowCreate,
+    identity: ApplicationIdentity,
+    db: DatabaseSessionDependency,
+    response: Response,
+    service: AgentWorkflowExecutionServiceDependency,
+):
+    """Preserve legacy App defaults without overriding explicit or platform-key choices."""
+    from nexuspilot_api.features.agent_runtime.services.workflow_policy import (
+        hash_workflow_request,
+    )
+    from nexuspilot_api.features.identity.services.application_usage import check_workflow_models
+
+    options = payload.model_dump(exclude={"role_bindings"})
+    if payload.role_bindings is not None:
+        options["role_bindings"] = payload.role_bindings
+    try:
+        resolved = AgentWorkflowCreate.model_validate(options)
+    except ValidationError as exc:
+        raise HTTPException(422, "Invalid workflow options or role bindings") from exc
+
+    if (
+        payload.role_bindings is None
+        and payload.model is None
+        and not db.info.get("platform_key_id")
+    ):
+        saved = await db.scalar(
+            select(LlmAgentWorkflowExecution).where(
+                LlmAgentWorkflowExecution.run_id == run_id,
+                LlmAgentWorkflowExecution.idempotency_key == payload.idempotency_key,
+            )
+        )
+        if saved is None:
+            defaults = await connection_for(db, identity.application_id)
+            bindings = defaults.workflow_role_bindings
+            reasoning = defaults.workflow_reasoning
+        else:
+            # New platform defaults use the logical request for idempotency; legacy
+            # deployments pinned the physical pair before handing it to the workflow.
+            if saved.request_hash == hash_workflow_request(resolved):
+                return await post_agent_workflow(run_id, resolved, response, service)
+            bindings = saved.role_bindings_json
+            reasoning = saved.request_json.get("reasoning")
+        if bindings is not None:
+            options["role_bindings"] = bindings
+            if payload.reasoning is None:
+                options["reasoning"] = reasoning
+            try:
+                resolved = AgentWorkflowCreate.model_validate(options)
+            except ValidationError as exc:
+                raise HTTPException(422, "Invalid application workflow defaults") from exc
+            await check_workflow_models(db, run_id, resolved.model_dump(mode="json"))
+    return await post_agent_workflow(run_id, resolved, response, service)
+
+
+router.include_router(workflow_lifecycle_router)
 
 router.include_router(memory_router, dependencies=[Depends(require_hosted_management)])
 router.include_router(app_management_router, dependencies=[Depends(require_hosted_management)])

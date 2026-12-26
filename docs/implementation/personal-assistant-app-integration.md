@@ -4,7 +4,7 @@
 
 本节只说明 Nexus 新增的兼容入口，不代表 Assistant 已切换。原来包含 `role_bindings` 的调用继续有效。
 如后续决定移除应用侧供应商配置，可在原 `POST /api/v1/app/runs/{run_id}/agent-workflows`
-创建体中省略整个 `role_bindings`，使用 `"model":"default"`（也可省略）。例如：
+创建体中省略整个 `role_bindings`，显式使用 `"model":"default"`。例如：
 
 ```json
 {
@@ -18,6 +18,10 @@
 ```
 
 实际调用每次使用稳定且唯一的提交编号。已有正文回调、原生工具开关、输出格式及审核策略照旧传入。
+兼容旧服务凭据：若两种选择字段均省略，且该应用私有配置有 `workflow_role_bindings`，
+则保留旧绑定和可选的 `workflow_reasoning`；请求明确给出的思考参数优先。新签发的 App Key、
+无旧绑定的请求和显式 `"model":"default"` 均遵守平台默认选择。禁止同时指定顶层模型和角色绑定。
+同一 Run 与幂等键重放沿用已保存的执行，不按新配置再次发起模型请求。
 需要逐角色预算时可保留角色列表，绑定内用 `{"model":"default","timeout_seconds":60}`，不另传顶层模型。
 平台默认目标不在旧授权范围内会拒绝；先核对权限和旧客户端再迁移，不要提前关闭旧显式模型访问。
 目标不可用时可能在接收工作流前返回 503；此时没有工作流编号可供轮询。已接收的工作流以原结果、
@@ -162,6 +166,8 @@ list_run_files仅用于依赖附件且缺少编号的任务，不为探测附件
   "final_output_schema": {"type": "object"}
 }
 ```
+
+应用提交的 `user_request` 为文本。`caller_processed` 主 Agent 将其中的 JSON 对象作为首条用户消息的 `objective` 发送给模型，保留应用提供的字段顺序。普通文字按原文发送。来源引用和审核反馈由 Nexus 放在同一消息的独立字段中。工具往返继续使用本运行已有消息。
 
 字段名与首批实现一致。省略模式时保持原行为；
 只有general_agent主Agent支持caller_processed，且服务端必须批准此App使用通用处理连接。
