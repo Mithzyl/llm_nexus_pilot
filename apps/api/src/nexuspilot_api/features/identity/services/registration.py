@@ -39,9 +39,15 @@ def verification_cipher(settings):
 
 
 async def send_verification_email(email, code, settings, *, purpose="registration"):
-    """Send one bounded SMTP message; do not log credentials, code, or server exception bodies."""
+    """Send a single challenge via SMTP; refuse incomplete Resend credentials before connecting."""
     host = settings.registration_smtp_host
     if not host or not settings.registration_smtp_sender:
+        raise InvalidRequestError("验证邮件服务尚未配置。")
+    if host.casefold().rstrip(".") == "smtp.resend.com" and (
+        settings.registration_smtp_username != "resend"
+        or not settings.registration_smtp_password
+        or not settings.registration_smtp_password.get_secret_value().strip()
+    ):
         raise InvalidRequestError("验证邮件服务尚未配置。")
     if not settings.registration_smtp_starttls and host not in {"localhost", "127.0.0.1", "::1"}:
         raise InvalidRequestError("非本地邮件服务必须启用TLS。")

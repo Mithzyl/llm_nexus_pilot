@@ -6,8 +6,11 @@ import { changeCurrentPassword } from "../../lib/api";
 import { passwordChangeError, validatePasswordChange } from "../../lib/personal-settings";
 import { LoginSessions } from "./LoginSessions";
 
-/** Keep credentials in the mounted form only. Refresh the other browser sessions after success. */
-export function AccountSecurity({ isBrowserSession }: { isBrowserSession: boolean }) {
+/** Keep passwords in the mounted form only; refresh sessions after password or email changes. */
+export function AccountSecurity({ isBrowserSession, emailRevision = 0 }: {
+  isBrowserSession: boolean;
+  emailRevision?: number;
+}) {
   const [editing, setEditing] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -96,6 +99,6 @@ export function AccountSecurity({ isBrowserSession }: { isBrowserSession: boolea
       )}
     </section>
     <Link href="/account-links">管理应用账号关联</Link>
-    <LoginSessions key={sessionRevision} />
+    <LoginSessions key={`${emailRevision}:${sessionRevision}`} />
   </>;
 }

@@ -13,7 +13,7 @@ type AuthenticationGateProps = {
   onAuthenticated: (principal: WorkspacePrincipal) => void;
 };
 
-/** Show login only when authentication is required; dependency failures remain explicit. */
+/** Keep sign-in password-only and show enrollment and recovery independently when enabled. */
 export function AuthenticationGate({
   isChecking,
   unavailableMessage,
@@ -82,10 +82,14 @@ export function AuthenticationGate({
           <>
             <p className="eyebrow">受保护的对话工作台</p>
             <h1 id="authentication-title">{resetting ? "找回密码" : registering ? "注册" : "登录"}</h1>
-            {registrationNotice && <p role="status">{registrationNotice}</p>}
-            {resetting ? <PasswordResetForm onBack={()=>setResetting(false)} onComplete={()=>{
-              setResetting(false);setPassword("");setRegistrationNotice("密码已重置，原登录会话已退出，请重新登录。");
-            }} /> : registering ? <RegistrationForm onBack={() => setRegistering(false)} onComplete={() => {
+            {registrationNotice && <p className="authentication-notice" role="status">{registrationNotice}</p>}
+            {resetting ? <PasswordResetForm initialEmail={email} onBack={() => setResetting(false)}
+              onComplete={address => {
+                setResetting(false);
+                setEmail(address);
+                setPassword("");
+                setRegistrationNotice("密码已重置，原登录会话已退出，请使用新密码登录。");
+              }} /> : registering ? <RegistrationForm onBack={() => setRegistering(false)} onComplete={() => {
               setRegistering(false); setRegistrationNotice("注册成功，请使用新账号登录。");
             }} /> : <>
             <p className="authentication-intro">使用你的账号继续。</p>
@@ -119,10 +123,16 @@ export function AuthenticationGate({
                 {isSubmitting ? "正在登录…" : "登录"}
               </button>
             </form>
-            {resetEnabled && <button type="button" disabled={isSubmitting}
-              onClick={()=>{setPassword("");setResetting(true);setRegistrationNotice("");}}>忘记密码</button>}
-            {registrationEnabled && <button type="button" disabled={isSubmitting}
-              onClick={() => {setPassword(""); setRegistering(true); setRegistrationNotice("");}}>注册账号</button>}
+            <div className="authentication-actions">
+              {resetEnabled && <button type="button" className="auth-text-action" disabled={isSubmitting}
+                onClick={() => {
+                  setPassword(""); setErrorMessage(null); setResetting(true); setRegistrationNotice("");
+                }}>忘记密码</button>}
+              {registrationEnabled && <button type="button" className="auth-text-action" disabled={isSubmitting}
+                onClick={() => {
+                  setPassword(""); setErrorMessage(null); setRegistering(true); setRegistrationNotice("");
+                }}>注册账号</button>}
+            </div>
             </>}
           </>
         )}

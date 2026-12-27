@@ -18,6 +18,29 @@ class BrowserLoginRequest(BaseModel):
     device_name: str | None = Field(default=None, min_length=1, max_length=128)
 
 
+class AccountProfileRead(BaseModel):
+    """Return the mailbox only to the profile page, not to generic principal lookups."""
+
+    display_name: str
+    email: str
+
+
+class DisplayNameChangeRequest(BaseModel):
+    """Allow the signed-in account to edit its nickname, never its owner ID or scopes."""
+
+    model_config = ConfigDict(extra="forbid")
+    display_name: str = Field(min_length=1, max_length=128)
+
+
+class LoginEmailChangeRequest(BaseModel):
+    """Reauthenticate the current session before changing its login and recovery address."""
+
+    model_config = ConfigDict(extra="forbid")
+    new_email: str = Field(min_length=1, max_length=254)
+    confirm_email: str = Field(min_length=1, max_length=254)
+    current_password: SecretStr = Field(min_length=1, max_length=1_024)
+
+
 class RegistrationEmailRequest(BaseModel):
     """Request a verification email without accepting account IDs or privilege flags."""
 

@@ -22,7 +22,11 @@ from nexuspilot_api.features.identity.services.authentication_service import (
     authentication_fingerprint,
     normalize_login_email,
 )
-from nexuspilot_api.features.identity.services.password_hasher import hash_password
+from nexuspilot_api.features.identity.services.password_hasher import (
+    MAXIMUM_PASSWORD_BYTES,
+    MINIMUM_PASSWORD_LENGTH,
+    hash_password,
+)
 from nexuspilot_api.features.identity.services.registration import send_verification_email
 from nexuspilot_api.models import User
 from nexuspilot_api.models.base import utc_now
@@ -136,7 +140,7 @@ async def verify_reset(db, email, code, password, settings):
     """Consume proof, change the verifier and revoke all browser sessions atomically."""
     cipher = reset_cipher(settings)
     email = normalize_login_email(email)
-    if not 12 <= len(password) <= 1024:
+    if len(password) < MINIMUM_PASSWORD_LENGTH or len(password.encode()) > MAXIMUM_PASSWORD_BYTES:
         raise InvalidRequestError("新密码不符合长度要求。")
     row = await db.scalar(
         select(PasswordResetChallenge)

@@ -6,6 +6,7 @@ import { MemorySettingsPanel } from "./MemorySettingsPanel";
 import { UserInstructionSettings } from "./UserInstructionSettings";
 import { MCPSettings } from "./MCPSettings";
 import { AccountSecurity } from "./AccountSecurity";
+import { AccountProfileEditor } from "./AccountProfileEditor";
 import {
   useEffect,
   useRef,
@@ -19,6 +20,7 @@ type PersonalSettingsSection = "account" | "api-keys" | "memory" | "personalizat
 
 type PersonalSettingsDialogProps = {
   principal: WorkspacePrincipal;
+  onDisplayNameChanged: (displayName: string) => void;
   projectId?: string;
   onClose: () => void;
   onLogout: () => Promise<void>;
@@ -36,15 +38,17 @@ const SECTIONS: Array<{
   { id: "tools", label: "工具连接", description: "批准的 MCP 服务" },
 ];
 
-/** Render one keyboard-operable personal settings overlay inside the live workspace. */
+/** Limit profile edits to browser accounts and refresh the session list after email changes. */
 export function PersonalSettingsDialog({
   principal,
+  onDisplayNameChanged,
   projectId,
   onClose,
   onLogout,
 }: PersonalSettingsDialogProps) {
   const [section, setSection] = useState<PersonalSettingsSection>("account");
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [emailRevision, setEmailRevision] = useState(0);
 
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const dialogRef = useRef<HTMLElement | null>(null);
@@ -162,8 +166,15 @@ export function PersonalSettingsDialog({
                   </div>
                   <span className="settings-status">{isBrowserSession ? "浏览器会话" : "本机模式"}</span>
                 </div>
+                {isBrowserSession && (
+                  <AccountProfileEditor
+                    key={`profile:${principal.login_session_id}`}
+                    onDisplayNameChanged={onDisplayNameChanged}
+                    onEmailChanged={() => setEmailRevision(value => value + 1)}
+                  />
+                )}
                 <dl className="settings-definition-list">
-                  <div><dt>名称</dt><dd>{principal.display_name}</dd></div>
+                  {!isBrowserSession && <div><dt>名称</dt><dd>{principal.display_name}</dd></div>}
                   <div><dt>用户标识</dt><dd><code>{principal.user_id}</code></dd></div>
                   <div>
                     <dt>访问方式</dt>
@@ -174,7 +185,8 @@ export function PersonalSettingsDialog({
                     <dd>{principal.scopes.length ? principal.scopes.join(" · ") : "由后端默认工作区策略决定"}</dd>
                   </div>
                 </dl>
-                <AccountSecurity key={principal.login_session_id} isBrowserSession={isBrowserSession} />
+                <AccountSecurity key={principal.login_session_id} isBrowserSession={isBrowserSession}
+                  emailRevision={emailRevision} />
                 {isBrowserSession && (
                   <button
                     type="button"

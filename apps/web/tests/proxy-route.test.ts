@@ -12,21 +12,55 @@ let DELETE: typeof import("../app/api/nexus/[...path]/route").DELETE;
 let PUT: typeof import("../app/api/nexus/[...path]/route").PUT;
 const originalFetch = globalThis.fetch;
 
-/** Registration has no session cookie yet but still requires the browser's exact Origin. */
-test("registration forwarding requires same origin without a login cookie", async () => {
+/** Both email proof flows begin before sign-in; neither can bypass exact Origin validation. */
+test("registration and password reset require same origin without a login cookie", async () => {
   const calls: string[] = [];
   globalThis.fetch = (async (url) => {calls.push(String(url)); return Response.json({message: "accepted"});}) as typeof fetch;
   try {
-    for (const action of ["request", "verify"]) {
-      const path = `auth/registration/${action}`;
+    for (const path of [
+      "auth/registration/request", "auth/registration/verify",
+      "auth/password-reset/request", "auth/password-reset/verify",
+    ]) {
       const accepted = await POST(new NextRequest(`http://localhost/api/nexus/${path}`, {method: "POST", headers: {"content-type": "application/json", origin: "http://localhost"},
         body: JSON.stringify({email: "fixture@example.test"})}), createContext(path));
       assert.equal(accepted.status, 200);
       const denied = await POST(new NextRequest(`http://localhost/api/nexus/${path}`, {method: "POST", headers: {origin: "https://foreign.example"}}), createContext(path));
       assert.equal(denied.status, 403);
     }
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 4);
   } finally {globalThis.fetch = originalFetch;}
+});
+
+/** Nickname and email updates are not public email proof endpoints. */
+test("account profile edits still require browser CSRF and same origin", async () => {
+  const forwarded: string[] = [];
+  globalThis.fetch = async (url, init) => {
+    const headers = new Headers(init?.headers);
+    assert.match(headers.get("cookie") ?? "", /nexuspilot_session=fixture/);
+    forwarded.push(`${init?.method} ${new URL(String(url)).pathname}`);
+    return Response.json({ display_name: "Alex", email: "alex@example.test" });
+  };
+  try {
+    for (const [method, path, handler] of [
+      ["PATCH", "auth/profile", PATCH],
+      ["POST", "auth/email/change", POST],
+    ] as const) {
+      for (const [origin, token, expected] of [
+        ["https://other.test", "test-csrf", 403],
+        ["http://localhost", "", 403],
+        ["http://localhost", "test-csrf", 200],
+      ] as const) {
+        const request = new NextRequest(`http://localhost/api/nexus/${path}`, {
+          method,
+          headers: { origin, "content-type": "application/json", "x-csrf-token": token,
+            cookie: "nexuspilot_session=fixture; nexuspilot_csrf=test-csrf" },
+          body: JSON.stringify({}),
+        });
+        assert.equal((await handler(request, createContext(path))).status, expected);
+      }
+    }
+    assert.deepEqual(forwarded, ["PATCH /api/v1/auth/profile", "POST /api/v1/auth/email/change"]);
+  } finally { globalThis.fetch = originalFetch; }
 });
 
 /** Disclosure grants must check the saved Run owner before forwarding any mutation. */

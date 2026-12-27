@@ -151,7 +151,9 @@ button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px
 
 .authentication-page {
   display: grid;
-  min-height: 100dvh;
+  height: 100dvh;
+  overflow-y: auto;
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   padding: 24px;
   background:
@@ -172,6 +174,9 @@ button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px
 .authentication-form { display: grid; gap: 17px; }
 .authentication-form label { display: grid; gap: 8px; font-size: 13px; font-weight: 650; }
 .authentication-form input {
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 400;
   width: 100%;
   border: 1px solid #cfcfcf;
   border-radius: 11px;
@@ -189,6 +194,22 @@ button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px
   cursor: pointer;
 }
 .authentication-form button:disabled { cursor: not-allowed; opacity: 0.45; }
+.authentication-actions { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.authentication-panel .auth-text-action {
+  padding: 8px 0; margin: 0; background: none; color: #454545; border: 0; cursor: pointer;
+  min-height: 42px; font-size: 14px; font-weight: 550;
+}
+.authentication-panel .auth-text-action:hover:not(:disabled) { color: #111; text-decoration: underline; }
+.authentication-form p, .authentication-panel [role="status"] {
+  margin: 0; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere;
+}
+.authentication-panel .authentication-notice { color: #404040; margin-bottom: 12px; }
+@media (max-width: 480px), (max-height: 760px) {
+  .authentication-page { padding: 14px; }
+  .authentication-panel { padding: 22px; }
+  .authentication-form { gap: 13px; }
+  .authentication-brand { margin-bottom: 22px; }
+}
 .authentication-error { margin: 0; color: #a01a1a; font-size: 13px; line-height: 1.45; }
 .authentication-checking { display: flex; align-items: center; gap: 10px; color: #6b6b6b; }
 .authentication-checking span { width: 9px; height: 9px; border-radius: 999px; background: #0a0a0a; animation: pulse 1s infinite alternate; }
@@ -1079,6 +1100,25 @@ button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px
 }
 .composer-memory-disclosure p, .composer-memory-disclosure label { overflow-wrap: anywhere; }
 .settings-danger-action { margin-top: 8px; border-color: color-mix(in srgb, var(--danger) 48%, var(--line)); background: transparent; color: var(--danger); }
+.account-profile { scroll-margin-block-start: 12px; margin-bottom: 16px; }
+.profile-field + .profile-field { border-top: 1px solid var(--line); }
+.profile-row { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 12px 0; }
+.profile-row > div { display: grid; min-width: 0; gap: 4px; }
+.profile-row span { color: var(--muted); font-size: 13px; }
+.profile-row strong { font-size: 15px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.profile-action {
+  background: transparent; color: var(--text); border: 0; min-height: 40px; min-width: 52px;
+  padding: 6px 10px; border-radius: 8px; font-size: 14px; font-weight: 600; cursor: pointer;
+}
+.profile-action:hover:not(:disabled) { background: var(--panel); }
+.profile-action:disabled { opacity: .45; cursor: default; }
+.account-profile .settings-form { margin: 0 0 16px; border: 0; padding: 16px; }
+.account-profile input { min-width: 0; font-size: 16px; min-height: 42px; }
+.account-profile p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
+.account-profile [role="alert"] { color: var(--danger); }
+.account-profile [role="status"] { color: var(--text); }
+.account-profile .settings-form-footer { justify-content: flex-end; }
+.account-profile .settings-form-footer button { min-height: 42px; padding-inline: 18px; }
 .account-password {
   scroll-margin-block-start: 18px;
   margin-bottom: 20px;

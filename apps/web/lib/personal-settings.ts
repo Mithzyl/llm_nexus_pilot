@@ -1,16 +1,28 @@
 import { NexusApiError } from "./api";
 
-/** Match the API's Unicode minimum and UTF-8 byte limit without normalizing any password. */
-export function validatePasswordChange(current: string, next: string, confirmation: string) {
-  if (!current) return { field: "current_password", message: "请输入当前密码。" };
+/** Apply one Unicode length and byte policy for password recovery and signed-in changes. */
+export function validateNewPassword(next: string, confirmation: string) {
   if (Array.from(next).length < 12) {
     return { field: "new_password", message: "新密码至少需要 12 个字符。" };
   }
   if (new TextEncoder().encode(next).length > 1024) {
     return { field: "new_password", message: "新密码过长，请缩短后重试。" };
   }
-  if (current === next) return { field: "new_password", message: "新密码不能与当前密码相同。" };
   if (next !== confirmation) return { field: "confirmation", message: "两次输入的新密码不一致。" };
+  return null;
+}
+
+/** A signed-in change additionally requires the original password and a different replacement. */
+export function validatePasswordChange(current: string, next: string, confirmation: string) {
+  if (!current) return { field: "current_password", message: "请输入当前密码。" };
+  if (current === next) return { field: "new_password", message: "新密码不能与当前密码相同。" };
+  return validateNewPassword(next, confirmation);
+}
+
+/** Confirm the new recovery address before sending it to the server for authoritative checks. */
+export function validateLoginEmail(current: string, next: string, confirmation: string) {
+  if (current.toLowerCase() === next.toLowerCase()) return "新邮箱不能与当前登录邮箱相同。";
+  if (next.toLowerCase() !== confirmation.toLowerCase()) return "两次输入的邮箱不一致。";
   return null;
 }
 

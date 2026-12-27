@@ -9,7 +9,7 @@ async function fulfillJson(route: Route, body: unknown, status = 200) {
   });
 }
 
-/** Install only the workspace facts needed by the personal-settings flow. */
+/** Distinguish private browser profile data from the workspace principal in settings mocks. */
 async function installPersonalSettingsMocks(page: Page) {
   let createdKeyBody: Record<string, unknown> | null = null;
   let memoryRequests = 0;
@@ -26,6 +26,9 @@ async function installPersonalSettingsMocks(page: Page) {
         scopes: ["model:invoke", "sessions:read", "sessions:write"],
       });
     }
+    if (path === "auth/profile") return fulfillJson(route, {
+      display_name: "张三", email: "settings@example.test",
+    });
     if (path === "models") return fulfillJson(route, []);
     if (path === "sessions") {
       return fulfillJson(route, {

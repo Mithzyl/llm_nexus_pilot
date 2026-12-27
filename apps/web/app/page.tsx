@@ -314,6 +314,7 @@ function createLocalMessage(
  * from a local response abort whose server-side outcome is not yet known.
  * Save the submitted target and explicit effort, never the pool preview's implicit preference.
  * Keep a confirmed terminal turn addressable even when no Assistant message was produced.
+ * A nickname update must not reinitialize drafts or the model selection for the same owner.
  */
 export default function Home() {
   const pathname = usePathname();
@@ -585,14 +586,16 @@ export default function Home() {
     setIsDark(savedTheme === "dark");
   }, []);
 
+  const workspaceUserId = workspacePrincipal?.user_id;
+
   useEffect(() => {
-    if (!workspacePrincipal) return;
+    if (!workspaceUserId) return;
     if (draftValue.current) return;
-    draftStorageKey.current = conversationDraftStorageKey(initialDraftSessionId, workspacePrincipal.user_id);
+    draftStorageKey.current = conversationDraftStorageKey(initialDraftSessionId, workspaceUserId);
     const restoredDraft = readConversationDraft(window.sessionStorage, draftStorageKey.current);
     draftValue.current = restoredDraft;
     setDraft(restoredDraft);
-  }, [workspacePrincipal, initialDraftSessionId]);
+  }, [workspaceUserId, initialDraftSessionId]);
 
   useEffect(() => {
     conversationSyncSenderId.current = crypto.randomUUID();
@@ -844,8 +847,8 @@ export default function Home() {
 
   /** Initialize a fixed model's policy or leave the pool's actual member free to choose its own. */
   const applyInitialModelSelection = useCallback((catalog: ProviderCatalog) => {
-    const preferred = workspacePrincipal
-      ? readModelPreference(window.localStorage, workspacePrincipal.user_id) : null;
+    const preferred = workspaceUserId
+      ? readModelPreference(window.localStorage, workspaceUserId) : null;
     const initialSelection = resolveInitialModelSelection(catalog, preferred);
     setSelectedProvider(initialSelection.provider);
     setSelectedModel(initialSelection.model);
@@ -869,7 +872,7 @@ export default function Home() {
       initialReasoningCapabilities?.presentation ?? "none",
     );
   }, [
-    workspacePrincipal,
+    workspaceUserId,
     applyReasoningDisplayPolicyForModel,
     setReasoningEffort,
     setSelectedModel,
@@ -3243,6 +3246,9 @@ export default function Home() {
         <PersonalSettingsDialog
           projectId={activeSession?.project_id ?? undefined}
           principal={workspacePrincipal}
+          onDisplayNameChanged={(displayName) => setWorkspacePrincipal(current =>
+            current && current.login_session_id === workspacePrincipal.login_session_id
+              ? { ...current, display_name: displayName } : current)}
           onClose={closePersonalSettings}
           onLogout={handleLogout}
         />

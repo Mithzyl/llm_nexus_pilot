@@ -1,9 +1,45 @@
 """Email reset changes only an existing verified account and revokes its browser sessions."""
 
+from unittest.mock import patch
+
 import pytest
 from cryptography.fernet import Fernet
 from pydantic import SecretStr
 from test_authentication import enable_browser_authentication, login, provision_user  # noqa: F401
+
+
+async def test_resend_smtp_configuration_requires_tls_then_private_login():
+    """Exercise Resend's SMTP contract without an API key or any outbound connection."""
+    from nexuspilot_api.core.config import Settings
+    from nexuspilot_api.core.errors import InvalidRequestError
+    from nexuspilot_api.features.identity.services.registration import send_verification_email
+
+    settings = Settings(
+        _env_file=None,
+        registration_smtp_host="smtp.resend.com",
+        registration_smtp_sender="account@example.test",
+        registration_smtp_username="resend",
+    )
+    with patch("smtplib.SMTP") as relay:
+        smtp = relay.return_value.__enter__.return_value
+        smtp.send_message.return_value = {}
+        with pytest.raises(InvalidRequestError):
+            await send_verification_email(
+                "person@example.test", "sample", settings, purpose="password_reset"
+            )
+        relay.assert_not_called()
+        settings.registration_smtp_password = SecretStr("synthetic-only")
+        await send_verification_email(
+            "person@example.test", "sample", settings, purpose="password_reset"
+        )
+        relay.assert_called_once_with("smtp.resend.com", 587, timeout=10)
+        assert [call[0] for call in smtp.method_calls] == ["starttls", "login", "send_message"]
+        smtp.login.assert_called_once_with("resend", "synthetic-only")
+        message = smtp.send_message.call_args.args[0]
+        assert message["To"] == "person@example.test"
+        assert "密码重置" in message["Subject"]
+        assert "synthetic-only" not in message.as_string()
+        assert settings.registration_enabled is False
 
 
 @pytest.mark.usefixtures("enable_browser_authentication")
@@ -60,6 +96,12 @@ async def test_reset_without_registration_consumes_code_and_revokes_sessions(
         json=payload,
     )
     assert denied.status_code == 403
+    oversized = await resource_client.post(
+        "/api/v1/auth/password-reset/verify",
+        headers=headers,
+        json={**payload, "new_password": "密" * 342},
+    )
+    assert oversized.status_code == 422
     reset = await resource_client.post(
         "/api/v1/auth/password-reset/verify", headers=headers, json=payload
     )

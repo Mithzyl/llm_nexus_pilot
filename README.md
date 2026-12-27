@@ -30,7 +30,7 @@ Search、真实 MySQL/MinIO 本地联调。后续真实Fetch在DeepSeek首页成
 ### 已有平台能力
 
 - FastAPI 健康检查和版本化 REST API；
-- 部署级 API Key 认证，以及面向已预置账户的本地密码登录、不透明浏览器会话、退出、会话撤销和密码修改；
+- 部署级 API Key 认证，以及本地密码登录、浏览器会话管理、修改昵称/登录邮箱/密码和独立开关控制的邮件找回；
 - 受信 API 调用方可以创建、查询、分页筛选和受限更新用户及会话；分页 cursor 与完整筛选条件绑定；
 - 可以追加不可变会话消息，按数据库分配的序号分页读取，并验证 Message、Run 与 Session 归属；
 - Run 和 Task 支持独立签名 cursor 分页、归属与状态过滤；列表只返回有界预览，Run 兼容聚合详情对每类子资源最多返回 100 条并明确标记是否还有更多；
@@ -142,6 +142,21 @@ apps/api/.venv/bin/python -m nexuspilot_api.commands.provision_local_user \
   --display-name "Operator" \
   --email operator@example.com
 ```
+
+已有预置账号不用重新注册。登录后进入「个人设置 → 账户」改昵称和登录邮箱。
+修改邮箱要输入当前密码并填写两次新邮箱，不发送验证码；新邮箱立即用于登录及找回密码，
+务必先确认自己可以收信。原账号编号、数据和权限不变，其他 Nexus 浏览器会话退出。
+
+**只启用找回密码，不开放注册**：参考 [API 配置示例](apps/api/.env.example)，在服务端私有配置中
+保留 `NEXUSPILOT_REGISTRATION_ENABLED=false`，确认已启用登录，准备独立
+`NEXUSPILOT_REGISTRATION_VERIFICATION_KEY`（Fernet 密钥）及一套 SMTP 配置。
+使用 [Resend SMTP](https://resend.com/docs/send-with-smtp) 时先验证发件域名，然后配置
+`NEXUSPILOT_REGISTRATION_SMTP_` 前缀下的 `HOST=smtp.resend.com`、`PORT=587`、
+`STARTTLS=true`、`USERNAME=resend`、`SENDER`（已验证域名下的发件地址）和 `PASSWORD`
+（仅发件权限的 Resend 密钥）。注册和找回共用这套发信配置，但不共用验证码或开关。
+准备好后再设 `NEXUSPILOT_PASSWORD_RESET_ENABLED=true` 并重启 API。登录只用邮箱和密码。
+本机模拟 SMTP 使用 `127.0.0.1` 及测试端口，清空用户名和密码，仅回环地址允许关闭 STARTTLS。
+详见 [Phase 5 账户与找回说明](docs/implementation/phase-5-platform-identity-credentials.md)。
 
 后端只读取 `apps/api/.env`；前端只读取 `apps/web/.env.local`。前端文件中的
 `NEXUSPILOT_API_KEY` 必须与后端同名配置一致，但 Provider 密钥、数据库和对象存储配置

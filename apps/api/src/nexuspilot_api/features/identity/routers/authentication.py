@@ -16,14 +16,22 @@ from nexuspilot_api.features.identity.dependencies import (
 from nexuspilot_api.features.identity.models.authentication import UserLoginSession
 from nexuspilot_api.features.identity.routers.sso import client_router as sso_client_router
 from nexuspilot_api.features.identity.schemas.authentication import (
+    AccountProfileRead,
     AuthenticatedPrincipalRead,
     BrowserLoginRequest,
+    DisplayNameChangeRequest,
+    LoginEmailChangeRequest,
     PasswordChangeRequest,
     PasswordResetVerifyRequest,
     RegistrationEmailRequest,
     RegistrationVerifyRequest,
     UserLoginSessionRead,
     WorkspacePrincipalRead,
+)
+from nexuspilot_api.features.identity.services.account_profile import (
+    change_display_name,
+    change_login_email,
+    get_account_profile,
 )
 from nexuspilot_api.features.identity.services.authentication_service import (
     authenticate_local_password,
@@ -269,6 +277,62 @@ async def get_current_workspace_principal(
 
     _set_no_store(response)
     return principal
+
+
+async def _current_profile_session(
+    request: Request,
+    response: Response,
+    principal: AuthenticatedPrincipalDependency,
+    db_session: DatabaseSessionDependency,
+    settings: SettingsDependency,
+) -> UserLoginSession:
+    """Restrict profile access to a browser session and require its CSRF proof for changes."""
+    _set_no_store(response)
+    session = await require_owned_login_session(
+        db_session, user_id=principal.user_id, login_session_id=principal.login_session_id
+    )
+    if request.method != "GET":
+        _validate_request_csrf(request, login_session=session, settings=settings)
+    return session
+
+
+ProfileSessionDependency = Annotated[UserLoginSession, Depends(_current_profile_session)]
+
+
+@router.get("/profile")
+async def read_profile(
+    session: ProfileSessionDependency, db_session: DatabaseSessionDependency
+) -> AccountProfileRead:
+    """Expose the current login address only on the browser profile endpoint."""
+    return await get_account_profile(db_session, session)
+
+
+@router.patch("/profile")
+async def patch_profile(
+    payload: DisplayNameChangeRequest,
+    session: ProfileSessionDependency,
+    db_session: DatabaseSessionDependency,
+) -> AccountProfileRead:
+    """Rename this user without replacing their account or changing credentials."""
+    return await change_display_name(db_session, session, payload.display_name)
+
+
+@router.post("/email/change")
+async def post_change_login_email(
+    payload: LoginEmailChangeRequest,
+    session: ProfileSessionDependency,
+    db_session: DatabaseSessionDependency,
+    settings: SettingsDependency,
+) -> AccountProfileRead:
+    """Check the user's current password before replacing the sign-in and reset address."""
+    return await change_login_email(
+        db_session,
+        session,
+        new_email=payload.new_email,
+        confirm_email=payload.confirm_email,
+        current_password=payload.current_password.get_secret_value(),
+        settings=settings,
+    )
 
 
 @router.post(

@@ -93,6 +93,34 @@ export function getCurrentWorkspacePrincipal(): Promise<WorkspacePrincipal> {
   return nexusFetch<WorkspacePrincipal>("auth/me");
 }
 
+/** Keep the private sign-in address out of the workspace principal and other screens. */
+export type AccountProfile = { display_name: string; email: string };
+
+/** Read profile fields only while the signed-in user is viewing their account. */
+export function getAccountProfile(signal?: AbortSignal): Promise<AccountProfile> {
+  return nexusFetch<AccountProfile>("auth/profile", { signal });
+}
+
+/** Change the display name without sending a target user or login credentials. */
+export function changeNickname(displayName: string): Promise<AccountProfile> {
+  return nexusFetch<AccountProfile>("auth/profile", {
+    method: "PATCH",
+    body: JSON.stringify({ display_name: displayName }),
+  });
+}
+
+/** Change both login and recovery address using the current password, not an email code. */
+export function changeLoginEmail(
+  newEmail: string, confirmation: string, currentPassword: string,
+): Promise<AccountProfile> {
+  return nexusFetch<AccountProfile>("auth/email/change", {
+    method: "POST",
+    body: JSON.stringify({
+      new_email: newEmail, confirm_email: confirmation, current_password: currentPassword,
+    }),
+  });
+}
+
 /** Revoke the current browser session and expire both authentication cookies. */
 export function logoutCurrentUser(): Promise<void> {
   return nexusFetch<void>("auth/logout", { method: "POST" });
