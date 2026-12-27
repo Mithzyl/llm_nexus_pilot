@@ -11,7 +11,11 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from nexuspilot_api.core.config import get_settings
 from nexuspilot_api.core.errors import ResourceNotFoundError
-from nexuspilot_api.features.agent_runtime.schemas.agent_workflows import AgentRoleBindings
+from nexuspilot_api.features.agent_runtime.schemas.agent_workflows import (
+    AgentRole,
+    AgentRoleBindings,
+    DefaultAgentBinding,
+)
 from nexuspilot_api.features.identity.models.applications import (
     Application,
     ApplicationUserMapping,
@@ -141,7 +145,7 @@ HOSTED_MEMORY_NAMES = frozenset(
 
 
 class ApplicationConnection(BaseModel):
-    """An authenticated caller without a configured callback still has an empty connection."""
+    """Keep legacy physical defaults or per-role limits on a single logical platform target."""
 
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     service_token: SecretStr | None = Field(default=None, min_length=16)
@@ -150,7 +154,7 @@ class ApplicationConnection(BaseModel):
     capabilities: frozenset[AppCapability] = frozenset()
     public_ai_enabled: bool = True
     response_processing_path: str | None = None
-    workflow_role_bindings: AgentRoleBindings | None = None
+    workflow_role_bindings: AgentRoleBindings | dict[AgentRole, DefaultAgentBinding] | None = None
     workflow_reasoning: ReasoningConfiguration | None = None
     allow_local_http: bool = False
     login_redirect_uris: list[str] = Field(default_factory=list, max_length=10)

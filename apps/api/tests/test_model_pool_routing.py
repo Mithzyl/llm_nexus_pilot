@@ -1,6 +1,7 @@
 """Exercise routing through the actual local HTTP entry points, with no provider network."""
 
 import asyncio
+import json
 from datetime import timedelta
 from decimal import Decimal
 
@@ -182,12 +183,23 @@ async def test_priority_permissions_and_explicit_model(resource_client, pool, mo
 async def test_rejected_request_switches_once_and_cools_down(
     resource_client, pool, test_database_session_factory, fault, stream
 ):
-    """Keep both physical attempts but only one charged generation and one App request."""
+    """Keep one charged generation and echo auto through a safe switch in JSON and SSE."""
     client = resource_client
     headers = bearer(await default_key(client, token_limit=5000))
     pool.fault = fault
-    result = await client.post(CHAT, headers=headers, json={**TEXT, "stream": stream})
+    result = await client.post(
+        CHAT, headers=headers, json={**TEXT, "model": "auto", "stream": stream}
+    )
     assert result.status_code == 200 and "answer for backup" in result.text, result.text
+    if stream:
+        frames = [
+            json.loads(line[6:])
+            for line in result.text.splitlines()
+            if line.startswith("data: ") and line != "data: [DONE]"
+        ]
+        assert frames and all(chunk["model"] == "auto" for chunk in frames)
+    else:
+        assert result.json()["model"] == "auto"
     assert pool.calls == ["primary", "backup"] and pool.sends == 1
     assert "private upstream text" not in result.text
     async with test_database_session_factory() as db:
@@ -270,10 +282,11 @@ async def test_agent_never_replays_a_tool_or_a_replayed_run(
         assert len(list(await db.scalars(select(LlmModelToolCall)))) == 1
 
 
+@pytest.mark.parametrize("per_role", [False, True])
 async def test_app_agent_grant_moves_only_on_verified_rejection(
-    resource_client, pool, test_database_session_factory
+    resource_client, pool, test_database_session_factory, per_role
 ):
-    """Keep an App's default-only identity, original workflow and reviewer through a safe switch."""
+    """Resolve both auto forms and replay as default without re-executing a model or reviewer."""
     from nexuspilot_api.features.identity.models.platform_access import RunApiAccess
     from nexuspilot_api.models import LlmAgentWorkflowExecution
 
@@ -284,10 +297,23 @@ async def test_app_agent_grant_moves_only_on_verified_rejection(
     run_id = run.json()["run_id"]
     body = general_payload("always")
     body.pop("role_bindings")
+    if per_role:
+        body["role_bindings"] = {r: {"model": "auto"} for r in ("controller", "reviewer")}
+    else:
+        body["model"] = "auto"
     result = await resource_client.post(
         f"{RUNS}/{run_id}/agent-workflows", headers=headers, json=body
     )
     assert result.status_code == 201 and result.json()["status"] == "completed", result.text[:600]
+    if per_role:
+        body["role_bindings"] = {r: {"model": "default"} for r in ("controller", "reviewer")}
+    else:
+        body["model"] = "default"
+    replay = await resource_client.post(
+        f"{RUNS}/{run_id}/agent-workflows", headers=headers, json=body
+    )
+    assert replay.status_code == 200
+    assert replay.json()["workflow_execution_id"] == result.json()["workflow_execution_id"]
     assert pool.calls == ["primary", "backup", "backup"]
     async with test_database_session_factory() as db:
         row = await db.scalar(select(LlmAgentWorkflowExecution))
@@ -295,10 +321,60 @@ async def test_app_agent_grant_moves_only_on_verified_rejection(
         assert (await db.get(RunApiAccess, run_id)).models == ["default", "openai/backup"]
 
 
+@pytest.mark.parametrize("review", ["never", "always"])
+async def test_legacy_app_omits_model_keeps_limits_and_replays(
+    resource_client, pool, test_database_session_factory, monkeypatch, review
+):
+    """Controller limits must preserve required reviewers and survive a changed App config."""
+    from pydantic import SecretStr
+
+    from nexuspilot_api.models import LlmAgentWorkflowExecution, LlmRunModelRoute
+
+    client = resource_client
+    pool.agent.tool = False
+    key = "fixture-inbound-" + "a" * 32
+    headers = service_headers({"key": key}, name="personal_assistant")
+    controller = {"model": "auto", "timeout_seconds": 300, "max_output_tokens": 8000}
+    config = {
+        "personal_assistant": {
+            "inbound_key": key,
+            "capabilities": ["memory.generate"],
+            "workflow_role_bindings": {"controller": controller},
+        }
+    }
+    monkeypatch.setattr(get_settings(), "app_tools_json", SecretStr(json.dumps(config)))
+    run = await client.post(RUNS, headers=headers, json={"user_request": "hello"})
+    assert run.status_code == 201, run.text
+    run_id = run.json()["run_id"]
+    path = f"{RUNS}/{run_id}/agent-workflows"
+    body = general_payload(review)
+    body.pop("role_bindings")
+    first = await client.post(path, headers=headers, json=body)
+    assert first.status_code == 201, first.text[:300]
+    async with test_database_session_factory() as db:
+        row = await db.get(LlmAgentWorkflowExecution, first.json()["workflow_execution_id"])
+        assert ("reviewer" in row.role_bindings_json) == (review == "always")
+        binding = row.role_bindings_json["controller"]
+        assert (binding["model"], binding["timeout_seconds"], binding["max_output_tokens"]) == (
+            "primary",
+            300,
+            8000,
+        )
+        assert (await db.get(LlmRunModelRoute, run_id)).target == "openai/primary"
+    controller["timeout_seconds"] = 70
+    monkeypatch.setattr(get_settings(), "app_tools_json", SecretStr(json.dumps(config)))
+    replay = await client.post(path, headers=headers, json=body)
+    assert replay.status_code == 200, replay.text[:300]
+    assert replay.json()["workflow_execution_id"] == first.json()["workflow_execution_id"]
+    mismatch = await client.post(path, headers=headers, json={**body, "max_model_calls": 17})
+    assert mismatch.status_code == 409
+    assert pool.calls == ["primary"] * (2 if review == "always" else 1)
+
+
 async def test_quick_worker_resumes_actual_target_and_replays_no_dispatch(
     client, pool, test_database_session_factory
 ):
-    """A saved quick submission remains the same request even after a rejected first send."""
+    """An auto submission replayed as default keeps its original execution after failover."""
     from test_api import create_test_run
 
     from nexuspilot_api.models import LlmRunModelRoute
@@ -322,7 +398,7 @@ async def test_quick_worker_resumes_actual_target_and_replays_no_dispatch(
             run_id=run["run_id"],
             current_user_message_id=message.message_id,
             input="hello",
-            model="default",
+            model="auto",
             stream=True,
             idempotency_key="routed-quick-user-key",
         )
@@ -342,7 +418,11 @@ async def test_quick_worker_resumes_actual_target_and_replays_no_dispatch(
         assert [d["selected"] for d in route.decisions_json] == ["openai/primary", "openai/backup"]
         assert (await db.get(LlmRun, run["run_id"])).status.value == "completed"
         replay = await accept_quick_response(
-            db, storage, run["user_id"], payload, registry=registry
+            db,
+            storage,
+            run["user_id"],
+            payload.model_copy(update={"model": "default"}),
+            registry=registry,
         )
         assert replay.response_execution_id == execution
     assert not await execute_quick_response(*args)

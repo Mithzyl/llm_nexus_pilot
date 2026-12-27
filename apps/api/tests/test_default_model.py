@@ -73,12 +73,17 @@ async def test_missing_local_vocabulary_fails_before_provider(
 
 
 async def test_standard_logical_model_only(resource_client, test_database_session_factory):
-    """No physical-name access is implied by a default grant; all aliases share one target."""
+    """Expose auto with the default grant, echo it and never forward an alias to a provider."""
     client = resource_client
     headers = bearer(await onboard(client))
     catalog = (await client.get(MODELS, headers=headers)).json()["data"]
-    assert {m["id"] for m in catalog} == {"default", "nexus-chat", "nexus-memory"}
-    for request in ({"messages": TEXT["messages"]}, {**TEXT, "model": "default"}, TEXT):
+    assert {m["id"] for m in catalog} == {"default", "auto", "nexus-chat", "nexus-memory"}
+    for request in (
+        {"messages": TEXT["messages"]},
+        {**TEXT, "model": "default"},
+        {**TEXT, "model": "auto"},
+        TEXT,
+    ):
         response = await client.post(CHAT, headers=headers, json=request)
         assert response.status_code == 200, response.text
         assert response.json()["model"] == request.get("model", "default")
@@ -86,7 +91,7 @@ async def test_standard_logical_model_only(resource_client, test_database_sessio
     assert denied.status_code == 404
     async with test_database_session_factory() as db:
         attempts = (await db.execute(select(LlmModelAttempt.provider, LlmModelAttempt.model))).all()
-        assert attempts == [("openai", "test-model")] * 3
+        assert attempts == [("openai", "test-model")] * 4
 
 
 async def test_two_legacy_orders_use_one_platform_choice(
@@ -141,7 +146,7 @@ async def test_unavailable_platform_target_never_promotes_another(
     headers = bearer(await issue(client))
     names = [m["id"] for m in (await client.get(MODELS, headers=headers)).json()["data"]]
     assert names == ["openai/test-model"]
-    for alias in ("nexus-chat", "default", "nexus-memory"):
+    for alias in ("nexus-chat", "default", "auto", "nexus-memory"):
         failure = await client.post(CHAT, headers=headers, json={**TEXT, "model": alias})
         assert failure.status_code == 503 and "unavailable" in failure.text
     async with test_database_session_factory() as db:
@@ -157,8 +162,9 @@ async def test_legacy_restrictions_are_not_a_routing_order(resource_client):
     headers = bearer(await issue(client))
     kept = await client.put(f"{BASE}/finance/access", headers=ADMIN, json={"token_limit": 5000})
     assert kept.json()["models"] == ["openai/other"]
-    denied = await client.post(CHAT, headers=headers, json={**TEXT, "model": "default"})
-    assert denied.status_code == 403
+    for alias in ("default", "auto"):
+        denied = await client.post(CHAT, headers=headers, json={**TEXT, "model": alias})
+        assert denied.status_code == 403
     mixed = await client.put(
         f"{BASE}/finance/access", headers=ADMIN, json={"models": ["default", "openai/other"]}
     )
@@ -241,16 +247,18 @@ async def test_worker_honors_pinned_default_and_rechecks_access(
     assert [r.model for r in provider.requests] == ([] if withdraw else ["test-model"])
 
 
-def test_explicit_gateway_model_named_default_remains_a_physical_pair():
-    """Preserve old gateway identifiers without silently completing an incomplete pair."""
+@pytest.mark.parametrize("alias", ["default", "auto"])
+def test_explicit_gateway_model_named_default_remains_a_physical_pair(alias):
+    """Unqualified aliases are logical; a gateway can also have a literal model of either name."""
     from pydantic import ValidationError
 
     from nexuspilot_api.schemas.responses import ResponsesRequest
 
     body = {"run_id": "local", "input": "hello"}
-    physical = ResponsesRequest(**body, provider="openai_compatible", model="default")
+    assert ResponsesRequest(**body, model=alias).model == "default"
+    physical = ResponsesRequest(**body, provider="openai_compatible", model=alias)
     assert physical.to_model_request().provider == ProviderName.OPENAI_COMPATIBLE
-    assert physical.to_model_request().model == "default"
+    assert physical.to_model_request().model == alias
     for unpaired in ({"provider": "openai"}, {"model": "other"}):
         with pytest.raises(ValidationError):
             ResponsesRequest(**body, **unpaired)

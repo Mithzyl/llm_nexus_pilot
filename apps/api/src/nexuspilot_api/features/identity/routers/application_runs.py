@@ -18,6 +18,7 @@ from nexuspilot_api.features.agent_runtime.schemas.agent_workflows import (
     AgentWorkflowCreate,
     AgentWorkflowResultRead,
     ApplicationAgentWorkflowCreate,
+    DefaultAgentBinding,
 )
 from nexuspilot_api.features.identity.models.applications import (
     Application,
@@ -310,7 +311,7 @@ async def post_application_workflow(
     response: Response,
     service: AgentWorkflowExecutionServiceDependency,
 ):
-    """Preserve legacy App defaults without overriding explicit or platform-key choices."""
+    """Apply legacy App limits only to omitted choices; replays keep their original selection."""
     from nexuspilot_api.features.agent_runtime.services.workflow_policy import (
         hash_workflow_request,
     )
@@ -339,6 +340,9 @@ async def post_application_workflow(
             defaults = await connection_for(db, identity.application_id)
             bindings = defaults.workflow_role_bindings
             reasoning = defaults.workflow_reasoning
+            if bindings and all(isinstance(b, DefaultAgentBinding) for b in bindings.values()):
+                # A controller-only budget must not remove a reviewer required by this request.
+                bindings = {**resolved.role_bindings, **bindings}
         else:
             # New platform defaults use the logical request for idempotency; legacy
             # deployments pinned the physical pair before handing it to the workflow.
@@ -354,6 +358,19 @@ async def post_application_workflow(
                 resolved = AgentWorkflowCreate.model_validate(options)
             except ValidationError as exc:
                 raise HTTPException(422, "Invalid application workflow defaults") from exc
+            if saved is not None and saved.request_hash != hash_workflow_request(resolved):
+                # Storage contains physical targets, but platform-bound App submissions used
+                # logical roles with the original limits. Restore only that alternative and
+                # require the whole submitted request to match, without consulting today's pool.
+                original_roles = {
+                    role: DefaultAgentBinding(
+                        model="default", **binding.model_dump(exclude={"provider", "model"})
+                    )
+                    for role, binding in resolved.role_bindings.items()
+                }
+                logical = resolved.model_copy(update={"role_bindings": original_roles})
+                if saved.request_hash == hash_workflow_request(logical):
+                    resolved = logical
             await check_workflow_models(db, run_id, resolved.model_dump(mode="json"))
     return await post_agent_workflow(run_id, resolved, response, service)
 

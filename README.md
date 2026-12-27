@@ -222,8 +222,9 @@ Responses路径尚未接入；本地PA联调角色已按用户要求切换为ope
 
 标准客户端使用 Nexus 的 `/v1` 作为 Base URL，发送个人 Key 或正式 App 接入 Key（Bearer），
 从 `GET /v1/models` 查看可用入口，经 `POST /v1/chat/completions` 提交文本。
-推荐 `{"model":"default","messages":[{"role":"user","content":"你好"}]}`。省略模型或使用旧名
-`nexus-chat` 指向同一模型，`nexus-memory` 仅返回非流式记忆建议，不保存为长期记忆。
+推荐 `{"model":"auto","messages":[{"role":"user","content":"你好"}]}`。`auto`、`default`、省略模型或旧名
+`nexus-chat` 均交给平台选择；标准响应保留请求别名。`nexus-memory` 仅返回非流式记忆建议，不保存为长期记忆。
+调用地址须能直接访问 API 服务；工作台的浏览器反向代理不等于对外发布了 `/v1`。
 新 App 登记可不填供应商；旧的显式模型限制保留，不能借别名绕过。工作台快速回复和通用 Agent
 也支持默认目标；具体用法见[统一默认模型](docs/implementation/phase-2-llm-core-capabilities.md#统一默认模型与无进展超时)。
 

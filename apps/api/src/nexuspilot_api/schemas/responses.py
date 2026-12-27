@@ -17,6 +17,7 @@ from nexuspilot_models.contracts import (
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from nexuspilot_api.schemas.context_builds import RuntimeContextSourceReferences
+from nexuspilot_api.schemas.model_selection import DEFAULT_MODEL, canonical_platform_model
 
 
 class QuickResponseFragment(BaseModel):
@@ -54,7 +55,12 @@ class ResponsesRequest(BaseModel):
     append_input_to_context: bool = False
     task_id: str | None = None
     provider: ProviderName | None = None
-    model: str = Field(default="default", min_length=1, max_length=128)
+    model: str = Field(
+        default=DEFAULT_MODEL,
+        min_length=1,
+        max_length=128,
+        description="Omit provider for default or auto. A provider fixes an explicit model.",
+    )
     input: str | list[Message]
     instructions: str | None = Field(default=None, max_length=100_000)
     context_source_references: RuntimeContextSourceReferences = Field(
@@ -95,13 +101,12 @@ class ResponsesRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_input(self) -> "ResponsesRequest":
-        """Reject ambiguous targets, empty inputs, conflicting outputs and unanchored context."""
+        """Normalize only unqualified aliases, keeping explicit gateway model names untouched."""
 
-        # An explicit pair may legitimately reference a gateway model named "default".
-        if (self.provider is None and self.model != "default") or (
-            self.provider is not None and "model" not in self.model_fields_set
-        ):
-            raise ValueError("Use default without a provider or specify a provider/model pair")
+        if self.provider is None:
+            self.model = canonical_platform_model(self.model)
+        elif "model" not in self.model_fields_set:
+            raise ValueError("Specify a model when selecting a provider")
         if isinstance(self.input, str) and not self.input.strip():
             raise ValueError("input cannot be empty")
         if isinstance(self.input, list) and not self.input:

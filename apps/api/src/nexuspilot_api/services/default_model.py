@@ -15,11 +15,13 @@ from nexuspilot_api.models import (
 from nexuspilot_api.models.base import utc_now
 from nexuspilot_api.models.enums import MessageRole, RunStatus
 from nexuspilot_api.models.quick_response import QuickResponseExecution
+from nexuspilot_api.schemas.model_selection import DEFAULT_MODEL as DEFAULT_MODEL
+from nexuspilot_api.schemas.model_selection import PLATFORM_MODEL_NAMES
 from nexuspilot_api.schemas.prompt_catalog import ModelDirectoryEntryRead
 from nexuspilot_api.services.prompt_catalog_service import list_model_directory
 
-DEFAULT_MODEL = "default"
-CHAT_ALIASES = (DEFAULT_MODEL, "nexus-chat")
+# Standard Chat echoes the client's name; only the resolved physical target reaches the adapter.
+CHAT_ALIASES = (*PLATFORM_MODEL_NAMES, "nexus-chat")
 MEMORY_ALIAS = "nexus-memory"
 
 

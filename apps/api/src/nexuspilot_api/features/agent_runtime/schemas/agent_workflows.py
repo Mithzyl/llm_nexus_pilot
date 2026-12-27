@@ -12,6 +12,7 @@ from nexuspilot_models.contracts import (
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from nexuspilot_api.models import AgentWorkflowNodeStatus, AgentWorkflowStatus
+from nexuspilot_api.schemas.model_selection import PlatformModelSelection
 from nexuspilot_api.schemas.worker_evidence import (
     ClaimAssessment,
     FileEvidenceReference,
@@ -47,7 +48,7 @@ class AgentModelBinding(AgentBindingOptions):
 class DefaultAgentBinding(AgentBindingOptions):
     """Request the platform target without assuming provider-native JSON Schema support."""
 
-    model: Literal["default"]
+    model: PlatformModelSelection
     structured_output_mode: Literal["native_schema", "prompted_json"] = "prompted_json"
 
 
@@ -65,8 +66,8 @@ class AgentWorkflowParameters(StrictContract):
         "model_only_v1"
     )
     idempotency_key: str = Field(min_length=8, max_length=128)
-    model: Literal["default"] | None = Field(
-        default=None, description="Shorthand for general_agent without role_bindings."
+    model: PlatformModelSelection | None = Field(
+        default=None, description="Use default or auto for general_agent without role_bindings."
     )
     reasoning: ReasoningConfiguration | None = None
     review_policy: Literal["always", "on_verification_failure", "never"] = "always"

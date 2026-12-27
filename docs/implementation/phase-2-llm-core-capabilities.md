@@ -26,8 +26,10 @@
    `llm_models` 中已启用登记的 `sort_order` 升序选第一条，同序按 provider、model_identifier 排序。
    在筛选 App 权限、运行时供应商和能力之前选定。显式配置优先；未登记、被停用、无端点、无凭据、
    无能力版本时不拿下一条替代。目录只读本地事实，不在线探测供应商。
-2. 标准对话使用 `model: "default"` 或省略模型；旧 `nexus-chat` 指向同一目标，`nexus-memory`
-   只改变生成任务，不改变目标。工作台 `/api/v1/responses` 可不传 provider 并使用 `default`。
+2. 标准对话使用 `model: "auto"`、`"default"` 或省略模型；旧 `nexus-chat` 指向同一目标，`nexus-memory`
+   只改变生成任务，不改变目标。工作台 `/api/v1/responses` 不传 provider 时可用 `auto` 或 `default`。
+   快速回复和 Agent 在提交防重比较前将 `auto` 归一到 `default`；显式指定 provider 时，名为
+   `auto` 或 `default` 的网关模型仍是物理模型，不会改选。
    [Agent](phase-3-agent-workflow-plan.md#深度生态接入) 在入队前固定角色。旧显式模型请求仍按原合同校验。
 3. 标准目录只列可调用的别名与已授权的显式模型。默认服务不可用返回 503，未知显式模型返回 404，
    无权使用默认目标返回 403，不因别名扩大旧授权。请求的逻辑名称用于兼容响应，实际目标用于
@@ -127,7 +129,8 @@
    这是示例，不是内置授权。未设置池时保留单目标逻辑。设置池后，供应商许可列表默认为空，
    池缺失、停用或无可用成员均不改用静态默认。池不可用时返回 503，应用无权访问候选时拒绝。
    配置变更须由管理员协调 API、Worker 重启；关闭新路由时仍须保留在途请求所需的供应商许可，或等它们结束。
-3. 对外仍是 `default`、`nexus-chat`、`nexus-memory`，适用于标准接口、快速回复和 Agent 的默认角色。
+3. 标准接口新增 `auto`，与 `default` 和 `nexus-chat` 使用同一路由；`nexus-memory` 仍是独立的记忆生成入口。
+   快速回复和 Agent 默认角色接受 `auto` 和 `default`。App 授权记录继续使用 `["default"]`，无需添加权限。
    用户或应用显式指定的模型不走池，继续检查原权限。只获默认授权的 App 不能借此指定具体模型；
    旧物理名单只作过滤，不决定顺序。模型池供应商许可不替代 App 权限，也不是对显式调用的全局拦截。
 
@@ -198,14 +201,16 @@ Nexus 对外作为服务提供方；已有 `openai_compatible` 是 Nexus 调用
 
 ```json
 {
-  "model": "default",
+  "model": "auto",
   "messages": [{"role": "user", "content": "请概括成一句话：项目后端采用 Python，前端采用 TypeScript。"}],
   "stream": false
 }
 ```
 
-- 使用 `GET /v1/models` 返回的 `provider/model` 或别名；默认目标不再由应用名单顺序决定。
-  不自动重试其他模型。`messages` 共 1～500 条、合计最多 100000 字符，
+- 使用 `GET /v1/models` 返回的 `provider/model` 或别名；默认目标不由应用名单顺序决定。
+  `auto` 使用默认池，未配置池时使用单一默认目标。已配置池但无合格成员时不越过池或应用授权；
+  符合[安全改选条件](#哪些失败能改选)时最多换一次。标准 JSON 和 SSE 的 `model` 回显请求别名，
+  不是实际供应商模型；实际模型见服务端调用记录。`messages` 共 1～500 条、合计最多 100000 字符，
   只允许文本；`system` 仅可出现在首条，支持 `user` / `assistant` 历史，末条必须是 `user`。
   可选 `temperature`、`max_tokens` 或 `max_completion_tokens`（后两项互斥）。流式要求所选模型支持。
 - 普通回答在 `choices[0].message.content`，另带响应 ID、模型、结束原因和可确认的用量。

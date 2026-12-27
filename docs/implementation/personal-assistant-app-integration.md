@@ -1,10 +1,9 @@
 # Personal Assistant 与 NexusPilot 本地接口及验收
 
-## 可选：使用 Nexus 默认模型（2026-12-26）
+## 使用 Nexus 默认模型（2026-12-27）
 
-本节只说明 Nexus 新增的兼容入口，不代表 Assistant 已切换。原来包含 `role_bindings` 的调用继续有效。
-如后续决定移除应用侧供应商配置，可在原 `POST /api/v1/app/runs/{run_id}/agent-workflows`
-创建体中省略整个 `role_bindings`，显式使用 `"model":"default"`。例如：
+调用方在 `POST /api/v1/app/runs/{run_id}/agent-workflows` 创建体中省略整个
+`role_bindings`，可显式使用 `"model":"auto"` 或 `"model":"default"`。例如：
 
 ```json
 {
@@ -13,16 +12,22 @@
   "execution_profile": "general_tools_v1",
   "idempotency_key": "app-turn-example-001",
   "review_policy": "always",
-  "model": "default"
+  "model": "auto"
 }
 ```
 
 实际调用每次使用稳定且唯一的提交编号。已有正文回调、原生工具开关、输出格式及审核策略照旧传入。
 兼容旧服务凭据：若两种选择字段均省略，且该应用私有配置有 `workflow_role_bindings`，
-则保留旧绑定和可选的 `workflow_reasoning`；请求明确给出的思考参数优先。新签发的 App Key、
-无旧绑定的请求和显式 `"model":"default"` 均遵守平台默认选择。禁止同时指定顶层模型和角色绑定。
+则采用该配置和可选的 `workflow_reasoning`；请求明确给出的思考参数优先。新签发的 App Key、
+无旧绑定的请求及显式 `"model":"auto"` 或 `"model":"default"` 均遵守平台默认选择。禁止同时指定顶层模型和角色绑定。
 同一 Run 与幂等键重放沿用已保存的执行，不按新配置再次发起模型请求。
-需要逐角色预算时可保留角色列表，绑定内用 `{"model":"default","timeout_seconds":60}`，不另传顶层模型。
+需要逐角色预算时可保留角色列表，绑定内用 `{"model":"auto","timeout_seconds":60}`，不另传顶层模型。
+对现有省略模型的 Assistant，Nexus 服务端可把 `workflow_role_bindings.controller` 改为
+`{"model":"default","timeout_seconds":300,"max_output_tokens":8000,"structured_output_mode":"prompted_json"}`，
+移除旧的供应商字段和固定的 `workflow_reasoning`。该配置不改变应用凭据、正文回调或工具范围。
+同一组服务端预设要么都使用具体模型，要么都使用平台默认；后者会保留审核策略需要的其他角色。
+模型池按实际要求和平台授权筛选成员。指定了不可用的池不会自动改用池外模型。
+`auto` 只在指定模型的位置使用，不在创建 Run、回调消息、应用凭据或模型授权名单中填写。
 平台默认目标不在旧授权范围内会拒绝；先核对权限和旧客户端再迁移，不要提前关闭旧显式模型访问。
 目标不可用时可能在接收工作流前返回 503；此时没有工作流编号可供轮询。已接收的工作流以原结果、
 事件及取消接口为准，不因超时重新创建相同业务请求。详见[阶段 2](phase-2-llm-core-capabilities.md#统一默认模型与无进展超时)。
