@@ -52,13 +52,16 @@ Nginx ──► Web / Next.js BFF ──► FastAPI
                                                           └──► 临时无网络解析容器
 ```
 
-公网域名只指向 Nginx。HTTP :80 仅用于跳转到 HTTPS 或证书验证；SSH 仅向管理来源开放。普通浏览器只访问同域 Web 和 `/api/nexus/*`，不提供公网 FastAPI、MySQL、MinIO 或 Office 入口。能够打开登录页不等于有权读取聊天；验收以实际数据响应为准。
+公网只指向 Nginx。工作台浏览器走 Web 和 `/api/nexus/*`。标准客户端只允许用 Nexus Bearer Key
+通过 HTTPS 访问 `GET /v1/models` 和 `POST /v1/chat/completions`；HTTP :80 不转发标准请求。
+不直连 FastAPI 端口，不开放其他 FastAPI 路径、MySQL、MinIO 或 Office。SSH 仅向管理来源开放。
+验收同时检查标准入口拒绝无凭据请求、工作台仍需登录、未批准的内部路径返回 404。
 
 ### 组件与运行方式
 
 | 组件 | 首版运行方式 | 网络及持久数据 |
 |---|---|---|
-| Nginx | 独立容器，负责证书、Host 校验、HTTPS、限流和流式转发 | 唯一发布 80/443；连接 Web，不能连接数据库网络 |
+| Nginx | 独立容器，负责证书、Host 校验、HTTPS、限流和流式转发 | 唯一发布 80/443；通过 edge 连接 Web，通过 standard_api 连接 Nexus API，不接入共享应用网络或数据库网络 |
 | Web | 拟新增生产镜像，执行现有生产 build/start 脚本 | 不发布 3000；只持有部署 Key，不持有内部 Key／Provider／数据库凭据 |
 | API | 使用现有 API 镜像作为基础，补运行用户和权限检查 | 不发布 8000；连接 Web、数据库、MinIO和允许的 Provider 出站网络 |
 | MySQL | 独立容器，运行账号和迁移账号分开 | 不发布 3306；专用持久卷，限制普通应用账号的数据库权限 |

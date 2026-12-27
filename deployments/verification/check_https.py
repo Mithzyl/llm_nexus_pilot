@@ -152,8 +152,24 @@ def save_assistant(client, session_id, turn, result):
     )
 
 
+def check_standard_ingress(anonymous):
+    """Require key authentication on two exact routes; never send a billable prompt."""
+    assert anonymous.request("GET", "/v1/models")[0] == 401
+    assert anonymous.request("POST", "/v1/chat/completions", payload={"messages": []})[0] == 401
+    for method, path, expected in (
+        ("POST", "/v1/models", 405),
+        ("GET", "/v1/chat/completions", 405),
+        ("GET", "/v1/models/", 404),
+        ("POST", "/v1/responses", 404),
+        ("GET", "/api/v1/internal/model-pools", 404),
+        ("GET", "/openapi.json", 404),
+    ):
+        status = anonymous.request(method, path)[0]
+        assert status == expected, (method, path, status, expected)
+
+
 def before(directory):
-    """Validate ingress, accounts, file inputs and delayed SSE before a cold recreation."""
+    """Check workspace and key-only ingress, accounts, file inputs and delayed SSE."""
     a, b, anonymous = (
         Client(directory, "a"),
         Client(directory, "b"),
@@ -162,6 +178,7 @@ def before(directory):
     assert anonymous.request("GET", "/")[0] == 200
     assert anonymous.request("GET", "/api/nexus/sessions")[0] == 401
     assert anonymous.request("GET", "/api/v1/sessions")[0] == 404
+    check_standard_ingress(anonymous)
     for client, actor in ((a, "preverify-a"), (b, "preverify-b")):
         client.json(
             "POST",

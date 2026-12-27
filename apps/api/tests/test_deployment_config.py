@@ -59,7 +59,7 @@ def test_initializer_rejects_unsafe_origin_before_writing(tmp_path, origin):
     shutil.which("docker") is None, reason="Docker Compose required for rendered config"
 )
 def test_production_compose_only_publishes_ingress(tmp_path):
-    """Check the approved pinned storage image, isolation, secrets and explicit migration."""
+    """Check the standard API's private ingress link alongside storage and secret isolation."""
     directory = tmp_path / "config"
     MODULE.initialize(directory, "https://chat.example.test", tmp_path / "tls", "test")
     environment = {
@@ -87,7 +87,14 @@ def test_production_compose_only_publishes_ingress(tmp_path):
         text=True,
     )
     assert result.returncode == 0, "Compose failed to parse generated configuration"
-    services = json.loads(result.stdout)["services"]
+    config = json.loads(result.stdout)
+    services = config["services"]
+    assert config["networks"]["standard_api"]["internal"] is True
+    assert set(services["nginx"]["networks"]) == {"edge", "standard_api"}
+    assert {
+        name for name, service in services.items() if "standard_api" in service["networks"]
+    } == {"nginx", "api"}
+    assert "nexus-standard-api" in services["api"]["networks"]["standard_api"]["aliases"]
     mysql_probe = services["mysql"]["healthcheck"]["test"][1]
     assert "--protocol=TCP" in mysql_probe
     assert "SELECT 1" in mysql_probe

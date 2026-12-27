@@ -196,7 +196,10 @@ Nexus 对外作为服务提供方；已有 `openai_compatible` 是 Nexus 调用
 
 ### 客户端最小调用
 
-例如，客户端将 Base URL 指向 Nexus 的 `/v1`，通过服务端配置发送 `Authorization: Bearer <Key>`。
+客户端将 Base URL 指向 Nexus 的 `/v1`，通过服务端配置发送 `Authorization: Bearer <Key>`。
+使用[生产 Nginx](../../deployments/production/README.md#标准-ai-公网入口)时必须直接请求 HTTPS，
+按表中方法和精确路径访问，不加查询串或尾斜杠。目录要求 `read`，对话要求 `execute`；
+App Key 还需 `standard` 接口权限。模型路由别名不改变授权。
 以下输入不新增用户映射，也不要求调用方先建立会话：
 
 ```json

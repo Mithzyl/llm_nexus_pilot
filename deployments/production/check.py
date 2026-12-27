@@ -14,7 +14,7 @@ from pathlib import Path
 
 
 def check(env_file: Path) -> list[str]:
-    """Inspect resolved deployment configuration and return non-secret checks that passed."""
+    """Check the rendered service boundaries, including the exclusive standard API network."""
     root = Path(__file__).resolve().parents[2]
     process = subprocess.run(
         [
@@ -77,6 +77,17 @@ def check(env_file: Path) -> list[str]:
         "application"
     ].get("internal"):
         raise ValueError("Data and application networks must be internal")
+    standard_members = {
+        name for name, service in services.items() if "standard_api" in service["networks"]
+    }
+    if (
+        not config["networks"].get("standard_api", {}).get("internal")
+        or standard_members != {"api", "nginx"}
+        or set(services["nginx"]["networks"]) != {"edge", "standard_api"}
+        or "nexus-standard-api"
+        not in (services["api"]["networks"]["standard_api"] or {}).get("aliases", [])
+    ):
+        raise ValueError("Standard ingress requires a private Nginx/API network and API alias")
     for name in (
         ".env",
         "api.env",
@@ -111,6 +122,7 @@ def check(env_file: Path) -> list[str]:
         "production identity configuration",
         "separate Web secrets",
         "internal networks",
+        "dedicated standard API ingress network",
         "private config files",
         "TLS files present (trust and expiry require separate verification)",
     ]

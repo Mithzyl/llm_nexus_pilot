@@ -83,7 +83,12 @@ services:
     <<: *api
     env_file: ["${DEPLOY_CONFIG_DIR}/api.env"]
     command: [uvicorn, nexuspilot_api.main:app, --app-dir, src, --host, 0.0.0.0, --port, "8000", --no-proxy-headers]
-    networks: [application, data, egress]
+    networks:
+      application: {}
+      data: {}
+      egress: {}
+      standard_api:
+        aliases: [nexus-standard-api]
     restart: unless-stopped
     stop_grace_period: 140s
     depends_on:
@@ -153,7 +158,7 @@ services:
         target: /etc/nginx/tls
         read_only: true
         bind: {create_host_path: false}
-    networks: [edge]
+    networks: [edge, standard_api]
     read_only: true
     tmpfs: [/tmp, /var/cache/nginx, /var/run]
     cap_drop: [ALL]
@@ -173,6 +178,8 @@ services:
 
 networks:
   edge: {}
+  # Separate from the shared application network where another App may also be named "api".
+  standard_api: {internal: true}
   application: {internal: true}
   data: {internal: true}
   egress: {}

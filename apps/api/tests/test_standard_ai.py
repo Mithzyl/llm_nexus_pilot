@@ -2,11 +2,13 @@
 
 import json
 
+import pytest
 from sqlalchemy import func, select
 from test_agent_workflows import register_default_agent_test_model  # noqa: F401
 from test_general_agent import general_model_catalog  # noqa: F401
 from test_platform_access import ADMIN, BASE, isolated_app_policy, issue, register  # noqa: F401
 
+from nexuspilot_api.core.config import get_settings
 from nexuspilot_api.features.identity.models.applications import ApplicationUserMapping
 from nexuspilot_api.features.identity.models.platform_access import RunApiAccess
 from nexuspilot_api.models import LlmModelAttempt, LlmRun
@@ -14,6 +16,13 @@ from nexuspilot_api.models import LlmModelAttempt, LlmRun
 CHAT = "/v1/chat/completions"
 MODELS = "/v1/models"
 TEXT = {"model": "nexus-chat", "messages": [{"role": "user", "content": "hello"}]}
+
+
+@pytest.fixture(autouse=True)
+def standard_test_catalog(monkeypatch):
+    """Use the isolated test model, not an operator's pool absent from the SQLite fixture."""
+    monkeypatch.setattr(get_settings(), "default_model", None)
+    monkeypatch.setattr(get_settings(), "default_model_pool", None)
 
 
 def bearer(key):
@@ -166,7 +175,6 @@ async def test_personal_standard_no_workspace_history(
     from test_authentication import login, provision_user
     from test_general_agent import GeneralProvider
 
-    from nexuspilot_api.core.config import get_settings
     from nexuspilot_api.core.dependencies import get_provider_registry
     from nexuspilot_api.main import app
 

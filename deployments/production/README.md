@@ -1,6 +1,39 @@
 # NexusPilot 首次生产部署
 
-**当前发布（2026-11-01）：** current 为 `/opt/nexuspilot/releases/20261101-15dbeae`，API/独立Worker使用 `20261101-15dbeae` 镜像，Web沿用内容相同的 `20261101-786c70f` 镜像，数据库为 `20261031_0050`。独立Worker及Python执行器已启用；真实队列消费、两次Python连续文件计算/产物下载、在途停止及容器移除通过。本次追加验证仅使用私有固定响应服务，真实供应商请求数为0，没有运行回归或额外哈希检查。首次发布和本次追加的实际范围见[2026-11-01部署记录](../../docs/implementation/server-deployment-20261101.md)。
+**2026-12-27 发布：** API 和 Worker 使用 `20261227-94beb7d`，Web 使用 `20261227-96860b8`，
+数据库版本 `20261226_0056`。本次标准入口在上述版本上增量更新生产 Compose、预检与 Nginx 模板；
+只重建 Nginx，未修改或重启业务容器。仅检出 `94beb7d` 不包含这次入口配置。
+
+## 标准 AI 公网入口
+
+使用 `https://<工作台主机和端口>/v1` 作为客户端 Base URL。标准请求不走 Web 的浏览器代理。
+在生产部署中，Nginx 的 HTTPS 站点仅直连下列两个固定 API 路径，禁止查询串、尾斜杠及其他方法。
+不要先发 HTTP 等待重定向。自签证书须从可信部署渠道获取**公开证书**，只为该客户端指定信任；
+不要复制私钥或关闭 TLS 验证。更换证书时同步更新客户端。
+
+| 路径与方法 | 必要权限 | 用途 |
+| --- | --- | --- |
+| `GET /v1/models` | `read` | 查看凭据可用的模型和别名 |
+| `POST /v1/chat/completions` | `execute` | 文本生成或 SSE 流式回复，JSON 请求体上限 2 MiB |
+
+两条路径只用 `Authorization: Bearer <Nexus Key>`，由 API 校验个人 Key 或具有 `standard`
+权限的正式 App Key。Nginx 不注入部署密钥。工作台会话、上游模型 Key 和旧 App 生态凭据不能替代。
+不要附带浏览器 Cookie、`X-Application-Id` 或 `X-External-User-Id`。请求示例及模型限制见
+[标准 AI 接口](../../docs/implementation/phase-2-llm-core-capabilities.md#标准-ai-接口)。
+
+Nginx 通过 `edge` 到 Web，通过仅 Nginx 与 API 共享的内部网络 `standard_api` 到
+`nexus-standard-api:8000`。不要使用跨项目同名的 `api` 或向宿主发布 8000。沿用现有请求限流、
+禁止缓存、禁止代理重发和关闭响应缓冲的设置。首次从旧版升级，须先确保 API 已加入该网络且具有上述
+别名，再更新 Nginx，不能只替换模板。使用生产预检检查网络，使用 `nginx -t` 检查渲染后配置。
+
+本次实测：两条路径缺 Key 返回 401，错误方法 405，其他标准路径、直接访问内部 API 及 OpenAPI 文档
+返回 404。短期个人 Key 经公网查询返回 `auto`，一次非流式请求由 `platform-default` 选择
+`deepseek/deepseek-flash`，HTTP 200，34 输入、20 输出 Token，只有一次模型调用。
+测试后立即撤销该 Key，再查目录返回 401。App Key 和流式响应使用本地模拟测试，未追加真实模型调用。
+
+## 历史部署说明
+
+**2026-11-01：** 当时 current 为 `/opt/nexuspilot/releases/20261101-15dbeae`，API/独立Worker使用 `20261101-15dbeae` 镜像，Web沿用内容相同的 `20261101-786c70f` 镜像，数据库为 `20261031_0050`。独立Worker及Python执行器已启用；真实队列消费、两次Python连续文件计算/产物下载、在途停止及容器移除通过。本次追加验证仅使用私有固定响应服务，真实供应商请求数为0，没有运行回归或额外哈希检查。首次发布和本次追加的实际范围见[2026-11-01部署记录](../../docs/implementation/server-deployment-20261101.md)。
 
 线上使用worker后端，Python仅授权给用户确认时全部可登录原生账号的快照（本次1个）；新增账号仍需显式加入。Python宿主账号的Docker权限已经用户明确确认，API/Worker仅挂载私有Socket目录。自助注册未开启，20 MiB限制、既有Strata配置、记忆密钥和文件解析执行器沿用。PDF/Office及真实模型结果仍以[10月18日历史验收](../../docs/implementation/server-deployment-20261018.md)为准。维护命令使用下方统一overlay/profile和systemd客户端单元；下文首次部署和旧验证不能视为本次重新执行。
 

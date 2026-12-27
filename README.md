@@ -224,7 +224,8 @@ Responses路径尚未接入；本地PA联调角色已按用户要求切换为ope
 从 `GET /v1/models` 查看可用入口，经 `POST /v1/chat/completions` 提交文本。
 推荐 `{"model":"auto","messages":[{"role":"user","content":"你好"}]}`。`auto`、`default`、省略模型或旧名
 `nexus-chat` 均交给平台选择；标准响应保留请求别名。`nexus-memory` 仅返回非流式记忆建议，不保存为长期记忆。
-调用地址须能直接访问 API 服务；工作台的浏览器反向代理不等于对外发布了 `/v1`。
+生产 Nginx 已为标准客户端单独配置 [HTTPS 标准入口](deployments/production/README.md#标准-ai-公网入口)。
+Base URL 使用工作台 HTTPS 地址加 `/v1`，仅开放上述两条路径，不经过浏览器的 `/api/nexus` 代理。
 新 App 登记可不填供应商；旧的显式模型限制保留，不能借别名绕过。工作台快速回复和通用 Agent
 也支持默认目标；具体用法见[统一默认模型](docs/implementation/phase-2-llm-core-capabilities.md#统一默认模型与无进展超时)。
 
