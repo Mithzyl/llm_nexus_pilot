@@ -1079,6 +1079,35 @@ button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px
 }
 .composer-memory-disclosure p, .composer-memory-disclosure label { overflow-wrap: anywhere; }
 .settings-danger-action { margin-top: 8px; border-color: color-mix(in srgb, var(--danger) 48%, var(--line)); background: transparent; color: var(--danger); }
+.account-password {
+  scroll-margin-block-start: 18px;
+  margin-bottom: 20px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+.account-password-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.account-password-heading h4 { margin: 0; font-size: 16px; }
+.account-password-heading button {
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--page);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+.account-password-heading button:hover { background: var(--panel); }
+.account-password-heading button:disabled { opacity: .55; cursor: wait; }
+.account-password p { margin: 6px 0 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
+.account-password [role="status"] { color: var(--text); }
+.account-password [role="alert"] { margin: 0; color: var(--danger); }
+.account-password .settings-form { margin: 16px 0 0; padding: 0; border: 0; background: transparent; }
+.account-password input { min-width: 0; min-height: 42px; font-size: 16px; }
+.account-password .settings-form-footer { justify-content: flex-end; }
+.account-password .settings-form-footer button { min-height: 42px; padding-inline: 18px; }
 .login-sessions { margin-block: 24px; }
 .login-sessions ul { list-style: none; margin: 16px 0; padding: 0; }
 .login-sessions li { padding-block: 16px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }

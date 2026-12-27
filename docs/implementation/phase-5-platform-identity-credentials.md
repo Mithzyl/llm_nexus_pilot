@@ -207,6 +207,14 @@ App记忆/指令管理页面仍需独立接入与验收，本线程对Assistant�
 390px窄屏截图已查看。记录见[会话验收](../../output/security/login-sessions-20261030.json)。
 此处是浏览器会话管理，不提供可信硬件设备识别；近期重新认证仍未完成。
 
+## 已登录用户修改密码（2026-12-27）
+
+工作台「个人设置 → 账户 → 修改密码」复用 `POST /api/v1/auth/password/change`。
+前端代理沿用同源、会话 Cookie 和 CSRF 校验，只提交 `current_password` 和 `new_password`，
+不传用户编号或确认密码。新密码至少 12 个字符、UTF-8 编码最多 1,024 字节。成功响应为 204，
+当前登录保留，其余 Nexus 浏览器会话撤销；不改资源归属、个人 Key、关联 App 的独立会话或登录邮箱。
+取消或离开表单后不保留输入。此流程不要求 SMTP，也不改变注册和邮件重置开关。
+
 ## 密码找回当前实现（2026-10-30）
 
 Nexus 已新增邮箱密码重置和登录页“忘记密码”。`NEXUSPILOT_PASSWORD_RESET_ENABLED`

@@ -98,6 +98,14 @@ export function logoutCurrentUser(): Promise<void> {
   return nexusFetch<void>("auth/logout", { method: "POST" });
 }
 
+/** Change only the current browser principal's password; confirmation stays in the form. */
+export function changeCurrentPassword(currentPassword: string, newPassword: string): Promise<void> {
+  return nexusFetch<void>("auth/password/change", {
+    method: "POST",
+    body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+  });
+}
+
 /** Load only credential metadata owned by the browser-authenticated user. */
 export function listPersonalApiKeys(offset = 0): Promise<PersonalApiKey[]> {
   return nexusFetch<PersonalApiKey[]>(offset ? `me/api-keys?offset=${offset}` : "me/api-keys");

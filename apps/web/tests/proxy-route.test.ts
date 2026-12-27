@@ -186,6 +186,36 @@ test("forwards bounded raw file bytes without JSON coercion and rejects excessiv
   } finally { globalThis.fetch = originalFetch; }
 });
 
+/** A password change is authenticated, unlike registration; do not forward bad origin or CSRF. */
+test("password changes require a matching browser CSRF token and the same origin", async () => {
+  const path = "auth/password/change";
+  let forwarded = 0;
+  globalThis.fetch = async (url, init) => {
+    forwarded++;
+    assert.equal(String(url), "https://nexus.test/api/v1/auth/password/change");
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("x-csrf-token"), "test-csrf");
+    assert.match(headers.get("cookie") ?? "", /nexuspilot_session=fixture/);
+    return new Response(null, { status: 204 });
+  };
+  try {
+    for (const [origin, token, expected] of [
+      ["https://other.test", "test-csrf", 403],
+      ["http://localhost", "wrong", 403],
+      ["http://localhost", "test-csrf", 204],
+    ] as const) {
+      const request = new NextRequest(`http://localhost/api/nexus/${path}`, {
+        method: "POST",
+        headers: { origin, "content-type": "application/json", "x-csrf-token": token,
+          cookie: "nexuspilot_session=fixture; nexuspilot_csrf=test-csrf" },
+        body: JSON.stringify({ current_password: "old synthetic", new_password: "new synthetic" }),
+      });
+      assert.equal((await POST(request, createContext(path))).status, expected);
+    }
+    assert.equal(forwarded, 1);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("forwards login cookies and does not require a pre-existing user session", async () => {
   const upstreamCalls: Array<{ url: string; cookie: string | null }> = [];
   globalThis.fetch = (async (input, init) => {

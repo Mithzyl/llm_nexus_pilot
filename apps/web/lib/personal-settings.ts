@@ -1,3 +1,31 @@
+import { NexusApiError } from "./api";
+
+/** Match the API's Unicode minimum and UTF-8 byte limit without normalizing any password. */
+export function validatePasswordChange(current: string, next: string, confirmation: string) {
+  if (!current) return { field: "current_password", message: "请输入当前密码。" };
+  if (Array.from(next).length < 12) {
+    return { field: "new_password", message: "新密码至少需要 12 个字符。" };
+  }
+  if (new TextEncoder().encode(next).length > 1024) {
+    return { field: "new_password", message: "新密码过长，请缩短后重试。" };
+  }
+  if (current === next) return { field: "new_password", message: "新密码不能与当前密码相同。" };
+  if (next !== confirmation) return { field: "confirmation", message: "两次输入的新密码不一致。" };
+  return null;
+}
+
+/** Distinguish the API's two 401 cases and never render untrusted server or transport details. */
+export function passwordChangeError(error: unknown): string {
+  if (error instanceof NexusApiError) {
+    if (error.status === 401) return error.message === "当前密码不正确。"
+      ? "当前密码不正确，请重新输入。" : "登录已失效，请重新登录。";
+    if (error.status === 403) return "登录验证失败，请刷新页面后重试。";
+    if (error.status === 422) return "请检查当前密码和新密码的长度。";
+    if (error.status === 429) return "尝试次数过多，请稍后再试。";
+  }
+  return "未能确认密码是否修改成功。请先用新密码登录确认。";
+}
+
 /** Return a readable account mark without storing any account data. */
 export function personalAccountInitial(displayName: string): string {
   const normalized = displayName.trim();

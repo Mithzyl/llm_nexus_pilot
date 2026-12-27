@@ -5,7 +5,7 @@ import { PersonalKeys } from "./PersonalKeys";
 import { MemorySettingsPanel } from "./MemorySettingsPanel";
 import { UserInstructionSettings } from "./UserInstructionSettings";
 import { MCPSettings } from "./MCPSettings";
-import { LoginSessions } from "./LoginSessions";
+import { AccountSecurity } from "./AccountSecurity";
 import {
   useEffect,
   useRef,
@@ -174,18 +174,7 @@ export function PersonalSettingsDialog({
                     <dd>{principal.scopes.length ? principal.scopes.join(" · ") : "由后端默认工作区策略决定"}</dd>
                   </div>
                 </dl>
-                <div className="settings-note">
-                  <strong>{isBrowserSession ? "账户安全" : "本机模式限制"}</strong>
-                  <p>
-                    {isBrowserSession
-                      ? "个人 API Key 只属于当前登录账户。退出后，浏览器会撤销当前会话。"
-                      : "本机模式不签发个人 API Key，也不提供浏览器会话管理；需要时请启用后端登录。"}
-                  </p>
-                </div>
-                {isBrowserSession && (
-                  <Link href="/account-links">管理应用账号关联</Link>
-                )}
-                {isBrowserSession && <LoginSessions />}
+                <AccountSecurity key={principal.login_session_id} isBrowserSession={isBrowserSession} />
                 {isBrowserSession && (
                   <button
                     type="button"
