@@ -141,9 +141,10 @@ services:
 
   nginx:
     image: nginx:1.28-alpine
-    entrypoint: [/bin/sh, -ec]
-    command:
-      - 'envsubst ''$$NEXUS_HOST $$PUBLIC_ORIGIN'' < /etc/nexus/site.conf.template > /tmp/site.conf; exec nginx -g ''daemon off;'''
+    entrypoint: [/bin/sh, /etc/nexus/render.sh]
+    env_file:
+      - path: ${DEPLOY_CONFIG_DIR}/nginx-domain.env
+        required: false
     environment:
       NEXUS_HOST: ${NEXUS_HOST:?Set NEXUS_HOST}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Set PUBLIC_ORIGIN}
@@ -152,7 +153,8 @@ services:
       - "${BIND_ADDRESS:-0.0.0.0}:${HTTPS_PORT:-443}:443"
     volumes:
       - ../nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ../nginx/site.conf.template:/etc/nexus/site.conf.template:ro
+      - ../nginx:/etc/nexus:ro
+      - ${DEPLOY_CONFIG_DIR}/acme-webroot:/var/www/acme:ro
       - type: bind
         source: ${TLS_CERTS_DIR:?Set TLS_CERTS_DIR}
         target: /etc/nginx/tls

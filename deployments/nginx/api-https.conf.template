@@ -1,0 +1,10 @@
+
+server {
+    listen 443 ssl;
+    server_name ${NEXUS_API_HOST};
+    ssl_certificate /etc/nginx/tls/${NEXUS_API_HOST}/current/fullchain.pem;
+    ssl_certificate_key /etc/nginx/tls/${NEXUS_API_HOST}/current/privkey.pem;
+    if ($ssl_server_name != "${NEXUS_API_HOST}") { return 421; }
+    include /etc/nexus/standard-api.inc;
+    location / { return 404; }
+}

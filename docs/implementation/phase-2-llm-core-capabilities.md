@@ -200,6 +200,8 @@ Nexus 对外作为服务提供方；已有 `openai_compatible` 是 Nexus 调用
 使用[生产 Nginx](../../deployments/production/README.md#标准-ai-公网入口)时必须直接请求 HTTPS，
 按表中方法和精确路径访问，不加查询串或尾斜杠。目录要求 `read`，对话要求 `execute`；
 App Key 还需 `standard` 接口权限。模型路由别名不改变授权。
+切换到独立 API 域名时，客户端更新 Base URL 并移除旧工作台自签证书的专用配置，
+保留主机名和证书链校验。不要把标准站点当作浏览器或深度 App 接口的 Base URL。
 以下输入不新增用户映射，也不要求调用方先建立会话：
 
 ```json

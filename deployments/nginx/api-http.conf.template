@@ -1,0 +1,13 @@
+
+server {
+    listen 80;
+    server_name ${NEXUS_API_HOST};
+    # Only token filenames, never a directory listing, an API or a redirect.
+    location ~ ^/\.well-known/acme-challenge/[A-Za-z0-9_-]+$ {
+        limit_except GET { deny all; }
+        root /var/www/acme;
+        default_type text/plain;
+        try_files $uri =404;
+    }
+    location / { return 404; }
+}

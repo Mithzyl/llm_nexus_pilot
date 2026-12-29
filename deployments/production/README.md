@@ -6,10 +6,11 @@
 
 ## 标准 AI 公网入口
 
-使用 `https://<工作台主机和端口>/v1` 作为客户端 Base URL。标准请求不走 Web 的浏览器代理。
+使用 `https://<API 域名和端口>/v1` 作为客户端 Base URL；旧的工作台地址加 `/v1` 保持兼容。
+标准请求不走 Web 的浏览器代理。
 在生产部署中，Nginx 的 HTTPS 站点仅直连下列两个固定 API 路径，禁止查询串、尾斜杠及其他方法。
-不要先发 HTTP 等待重定向。自签证书须从可信部署渠道获取**公开证书**，只为该客户端指定信任；
-不要复制私钥或关闭 TLS 验证。更换证书时同步更新客户端。
+不要先发 HTTP 等待重定向。正式域名使用系统默认信任库，不固定叶证书。只有旧的自签入口需要
+从可信部署渠道获取**公开证书**并在叶证书更换时更新；不要复制私钥或关闭 TLS 验证。
 
 | 路径与方法 | 必要权限 | 用途 |
 | --- | --- | --- |
@@ -30,6 +31,50 @@ Nginx 通过 `edge` 到 Web，通过仅 Nginx 与 API 共享的内部网络 `sta
 返回 404。短期个人 Key 经公网查询返回 `auto`，一次非流式请求由 `platform-default` 选择
 `deepseek/deepseek-flash`，HTTP 200，34 输入、20 输出 Token，只有一次模型调用。
 测试后立即撤销该 Key，再查目录返回 401。App Key 和流式响应使用本地模拟测试，未追加真实模型调用。
+
+### 独立 API 域名与自动续签
+
+2026-12-29 验收：DNS 直连，独立 API 站点使用 Let's Encrypt 正式域名证书。外部客户端使用
+正常 DNS 和默认 CA 信任库，未指定 IP 或证书文件；目录返回 200，一次 `auto` 请求经
+`platform-default` 到 `deepseek/deepseek-flash`，返回 200，耗时 1203 ms，34 输入、8 输出
+Token。服务端仅 1 次模型调用、无重试，临时 Key 撤销后返回 401。站点不提供工作台或内部 API。
+已检查定时任务和域名续签配置，并用同一张证书执行部署钩子，成功从 a 切至 b；未强制重签。
+原工作台仍使用原 IP 证书，原有 443 监听进程未变。
+
+域名站点只提供上表两条 HTTPS 路径，不能登录工作台。保留原来的 `NEXUS_HOST`、
+`PUBLIC_ORIGIN`、登录来源及工作台证书。示例使用 DNS 直连、HTTP 80、HTTPS 8443；
+不占用主机 443。下列操作针对已有的生产部署，在服务器上按实际域名和目录执行：
+
+1. 为域名添加指向入口 IPv4 的 A 记录（Cloudflare 选择 DNS only）。不要添加无效 AAAA。
+   在私有配置目录中创建权限 0600 的 `nginx-domain.env`，仅写
+   `NEXUS_API_HOST=api.example.com`。使用支持可选 env 文件的 Compose 2.24+。
+   不配置该文件时只启用原站。创建 `acme-webroot/.well-known/acme-challenge`，
+   让 Nginx 可读该目录及其公开验证文件，不放证书或其他数据。
+2. 使用原 Compose 文件和私有覆盖配置，仅更新 Nginx。确认 80 端口能从公网读取
+   `http://api.example.com/.well-known/acme-challenge/<测试标记>` 并且普通 API 请求不走明文。
+   首次还没有正式证书时只启用验证站点；不要在 DNS 未生效或路径未通过时反复签发。
+3. 复用服务器受信任的 acme.sh 及其自动任务，在宿主机执行以下步骤。部署脚本安装在
+   稳定路径，不依赖某次发布目录。不要直接修改其他证书的续签配置。
+
+```bash
+domain=api.example.com
+acme=/root/.acme.sh/acme.sh
+stage="/etc/nexuspilot/api-acme/$domain"
+install -d -m 0700 "$stage"
+install -m 0700 deployments/production/install_api_certificate.sh /usr/local/sbin/nexus-reload-api-certificate
+"$acme" --issue --server letsencrypt -d "$domain" --keylength ec-384 \
+  -w /etc/nexuspilot/config/acme-webroot
+"$acme" --install-cert --ecc -d "$domain" \
+  --key-file "$stage/privkey.pem" --fullchain-file "$stage/fullchain.pem" \
+  --reloadcmd "/usr/local/sbin/nexus-reload-api-certificate $domain 8443"
+```
+
+4. 核对 acme.sh 已保存部署路径和重载命令，原有 `--cron` 任务正在运行。每次更新都先检查
+   主机名、信任链和有效期，将证书与私钥写入非活动目录，切换 `current` 后执行 `nginx -t`
+   和平滑重载。站点证书序列号不匹配、默认 TLS 校验不通过或匿名目录不返回 401 时回退。
+   不给 Nginx 挂载 Docker Socket。首次安装成功不等同于已观察到未来的定时续签。
+5. 公网客户端移除旧证书路径，用系统默认信任核对模型目录、鉴权、工作台隔离和实际响应。
+   单独检查原工作台证书到期日：API 域名续签不会更新工作台的 IP 证书。
 
 ## 历史部署说明
 

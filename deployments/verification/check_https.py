@@ -168,6 +168,14 @@ def check_standard_ingress(anonymous):
         assert status == expected, (method, path, status, expected)
 
 
+def check_dedicated_api_domain(anonymous):
+    """Keep key-only API routes available without exposing the workspace on the API hostname."""
+    check_standard_ingress(anonymous)
+    for path in ("/", "/api/nexus/auth/me", "/api/v1/app/runs", "/docs", "/redoc", "/health"):
+        status = anonymous.request("GET", path)[0]
+        assert status == 404, (path, status)
+
+
 def before(directory):
     """Check workspace and key-only ingress, accounts, file inputs and delayed SSE."""
     a, b, anonymous = (

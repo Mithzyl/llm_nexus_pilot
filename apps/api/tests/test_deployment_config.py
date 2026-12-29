@@ -59,9 +59,10 @@ def test_initializer_rejects_unsafe_origin_before_writing(tmp_path, origin):
     shutil.which("docker") is None, reason="Docker Compose required for rendered config"
 )
 def test_production_compose_only_publishes_ingress(tmp_path):
-    """Check the standard API's private ingress link alongside storage and secret isolation."""
+    """Check isolated standard ingress, optional API hostname and read-only ACME webroot."""
     directory = tmp_path / "config"
     MODULE.initialize(directory, "https://chat.example.test", tmp_path / "tls", "test")
+    MODULE.write_environment(directory / "nginx-domain.env", {"NEXUS_API_HOST": "api.example.test"})
     environment = {
         key: value
         for key, value in os.environ.items()
@@ -95,6 +96,16 @@ def test_production_compose_only_publishes_ingress(tmp_path):
         name for name, service in services.items() if "standard_api" in service["networks"]
     } == {"nginx", "api"}
     assert "nexus-standard-api" in services["api"]["networks"]["standard_api"]["aliases"]
+    nginx = services["nginx"]
+    assert nginx["environment"]["NEXUS_API_HOST"] == "api.example.test"
+    assert nginx["environment"]["NEXUS_HOST"] == "chat.example.test"
+    assert "NEXUS_API_HOST" not in services["web"]["environment"]
+    assert any(
+        volume["target"] == "/var/www/acme"
+        and Path(volume["source"]) == directory / "acme-webroot"
+        and volume["read_only"]
+        for volume in nginx["volumes"]
+    )
     mysql_probe = services["mysql"]["healthcheck"]["test"][1]
     assert "--protocol=TCP" in mysql_probe
     assert "SELECT 1" in mysql_probe
