@@ -94,7 +94,8 @@ Workflow 完成，重复启动未重复执行。另验跨映射拒绝。没有�
 2026-10-24当前安排：项目/文件工作区、必要MCP/联网和动态工具提高优先级，但仍复用本循环、
 三种审核和来源/调用记录，不新增专用必经节点。独立Worker、循环检查点、节点切换、Reviewer
 格式修正和委派恢复已有实现；验证范围由[阶段10](phase-10-rabbitmq-task-execution-plan.md)维护，
-不再概括为“跨进程续跑未实现”。人工等待/批准、到期后另行授权继续仍待实现；RabbitMQ不接入。
+人工等待/批准、刷新恢复及取消已有[组合验收](../../output/security/human-recovery-followup-20261031.json)。
+到期后另行授权续跑仍未实现；RabbitMQ 不接入。阶段 6 不从诊断页接管或重跑 Agent。
 
 Assistant用户记忆按[阶段2](phase-2-llm-core-capabilities.md#assistant用户记忆规划2026-10-24)
 新增规划：只消费获确认且当前可访问的用户事实/偏好，Context Builder保存实际使用版本。
@@ -723,9 +724,9 @@ apps/api/.venv/bin/python -m pytest -c apps/api/pyproject.toml apps/api/tests/te
 - `llm_runs`、`llm_tasks`、`llm_attempts`、`llm_evaluations` 和 `llm_artifacts` 已保存主要业务事实。
 - Memory 实验性代码已有 `llm_agent_runs`、`llm_agent_turns`、L0 Working State、L2 Handoff 和 Run Snapshot。阶段3已新增实际 Agent 执行协调器、工作流/节点/事件持久化表和统一节点结果合同；Memory Packet 与 Knowledge 仍不参与工作流上下文组装。
 - `AgentRun` 表示一个角色对一个 Task 的完整执行；`AgentTurn` 只表示其中一次模型或工具循环。Controller 规划、计划校验、任务分派、验证、审核和汇总不能全部冒充 Agent Turn。
-- 阶段10 独立后台执行尚未实施。阶段7已实现附件只读工具、内置目录发现和 Worker 多轮工具调用；任务目录与 Python/Shell 专用执行器仅有本地实现，尚未接入聊天 Agent。`model_only_v1` 仍不执行工具；`tool_enabled_v1` 可执行授权的附件工具，不表示已开放 Shell、Git、MCP 或外部写入。
+- 阶段 10 已有独立 Worker 和限定的执行恢复；阶段 7 的通用 Agent 可按授权使用附件、受控 Python、联网和获批 MCP 工具。历史 `model_only_v1` 不执行工具；`tool_enabled_v1` 不自动继承新权限。Shell 和 Git 未开放。
 - 阶段4已实现第一版 `model_only_v1` 接入：前端消费 Workflow 创建/发现/结果、Node 和事件有限回放接口，按事件序号恢复并通过节点查询显示完整结果；显式取消、并行组和费用预留字段的前端适配已经完成。历史记录包含单个 Provider 的真实流程验证，完整真实 Provider 浏览器矩阵仍后置；工具结论／来源及调用视图已有本地实现；新版两轮真实浏览器验收仍待执行，详见阶段4及工具验证记录。
-- 阶段6 OpenTelemetry 尚未实施，但优先级已提高。阶段3必须提前固定 trace/span 关联字段，用户可见运行事实仍保存在 MySQL，不能由遥测数据反推业务状态。
+- [阶段 6](phase-6-platform-operations.md)首批按 Run、Workflow、模型调用与工具编号查询现有事实，不依赖 OpenTelemetry；完整分布式跟踪仍未实施。
 
 ## 历史实施结果（核对至 2026 年 9 月 12 日）
 

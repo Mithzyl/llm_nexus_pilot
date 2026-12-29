@@ -19,6 +19,14 @@ Run 的调用总数，不把一次工具执行、同次调用的传输重试或�
 [独立 Worker、MySQL、MinIO 和浏览器记录](../../output/security/stream-recovery-mysql-minio-20261226.json)
 保留首次发现的显示差异与修复后另一次快速回复验证；供应商均为本地模拟。
 
+## 平台运行管理（2026-12-29，首批）
+
+从模型目录进入管理员专用视图，普通用户不显示入口。桌面和窄屏均可查看服务、模型池、应用和运行记录。
+路由选中、排除与改选分开展示；缺少数据不标为健康或免费。详情只读，版本过期不静默覆盖。
+刷新数据保留筛选和展开的运行；移动端侧栏须在输入框上方接收点击。历史工作流终态的迟到查询
+不能覆盖用户刚选择的下一轮模式；未结束的工作流仍展示原有停止入口。
+见[阶段 6](../implementation/phase-6-platform-operations.md)和[本机验收](../../output/security/platform-operations-20261229.json)。
+
 ## 凭据管理入口
 
 **P0 / 统一默认入口**：新用户没有可用的显式偏好时，按模型目录的 `is_default` 标记选中平台默认目标，
@@ -395,7 +403,7 @@ Web 创建工作流发送 `max_model_calls=0`，不再固定为 16。运行详�
 实际查看桌面及 390×844 布局，文件面板在窄屏左右保留 12px；刷新后真实下载文件名为 `upload-sample.txt`。截图位于本地忽略目录 `output/playwright/upload-desktop.png`、`output/playwright/upload-mobile-final.png`，不是版本化测试夹具。快速回复页面查询不存在的 Agent 工作流返回 404，按现有行为处理，不将其计作文件上传失败。
 
 **文档日期：** 2026 年 10 月 26 日
-**文档状态：** 进行中。核心对话、文件上传、项目固定副本页面与对话附加、身份、Python产物下载及Agent稳定提交恢复已有实现；仍缺可编辑项目工作区、快速回复持久提交身份、完整恢复矩阵、MCP/动态工具/用户记忆管理界面、完整Evaluation视图和语法高亮。网页来源展示及详情遮挡问题见文首清单。2026-10-04服务器证据仅代表当时基础验收。带日期旧记录/测试数量按记录时点阅读，不覆盖当前状态；归档和真实Provider矩阵仍后置；个人/Nexus项目记忆后端已实现，管理页面尚未实现。
+**文档状态：** 两种模式稳定提交与刷新恢复、个人设置、用户记忆及 MCP 管理已有限定验收。可编辑工作区、联网来源真实复验、语法高亮和可访问性仍待补；普通用户 Evaluation 暂缓。后文旧记录以当时范围为准。
 **总体规划：** [`platform-roadmap.md`](../architecture/platform-roadmap.md)
 **数据与控制平面依据：** [`phase-1-foundation.md`](../implementation/phase-1-foundation.md)
 **LLM 核心能力依据：** [`phase-2-llm-core-capabilities.md`](../implementation/phase-2-llm-core-capabilities.md)
@@ -465,19 +473,19 @@ FastAPI
 
 Context Build和Model Catalog已有允许公开的证据展示；完整Evaluation开发视图仍待实施。证据查询不应阻塞对话阅读，也不能由前端组合成第二套模型调用链。后端 Prompt 属于 System Prompt，普通前端已移除其名称、版本、变量、正文、是否纳入及选择入口。Memory、Knowledge、Artifact和Agent来源只通过受控Context Build证据出现，未启用来源不能显示为已使用。
 
-### 前端实施前必须处理的后端缺口
+### 对话提交与后端协作边界
 
-- Session轮次提交支持客户端幂等键，匹配请求返回原Run/User Message。Agent已在发送前持久保存Session/Turn/Workflow身份，刷新时确认原提交；快速回复仍未扩展跨刷新稳定身份。恢复须复用服务端已保存状态，不能盲目重发可能计费的模型请求。
+- Session 轮次按提交键匹配原 Run 与用户消息。Agent 和快速回复都在发送前记录提交身份；刷新时先查询原提交和执行事实，不盲目重发可能计费的模型请求。
 - `/responses` 不会自动追加用户或 Assistant Message。第一版 BFF 可以显式编排，但必须记录每一步结果并处理部分失败，不能把多次 HTTP 调用描述为原子事务。
 - FastAPI 已通过共享主体授权依赖检查资源归属，并通过本地双向隔离检查；目标部署完整资源矩阵仍未执行。个人程序调用已有np_ Bearer Key/read/execute权限；部署级服务密钥与供应商凭据仍只能由服务端持有。
 - `/responses` 已使用 `conversation-stream.v2` 信封持久化公开事件，并按 Attempt 提供有限回放。浏览器收到首个事件并取得 `attempt_id` 后，断线会从最后确认的 `sequence` 继续读取；若连接在首个事件前断开，仍只能通过 Run/Attempt 最终事实恢复，不能自动重发可能计费的请求。阶段3 Agent Workflow 保留自己的事件合同，两者不能混用。
-- `response.tool_call.delta`只是模型生成的调用参数，不是已执行事实；已有Tool Call和工作流活动记录用于展示实际执行结果。MCP/动态工具的管理与批准界面仍待实现。
+- `response.tool_call.delta` 只是模型提议。已有 Tool Call 和工作流活动展示实际执行结果；MCP 已有连接管理，动态工具跨任务保存和批准界面仍后置。
 - general_agent已有取消、审核、来源与委派；独立Worker和检查点恢复已完成限定验证，新增真实进程矩阵仍待补。人工等待/批准、未验证位置的恢复不能显示为可用，也不能把有限事件回放描述为持续订阅。
 
 ### 轮次提交幂等与当前恢复范围（2026 年 9 月 12 日）
 
-本节是2026-09-12实现记录。下列“当前没有跨刷新持久化”等判断仅适用于当时版本；Agent最新
-状态以文首2026-10-24提交恢复节为准，快速回复仍缺该项。保留历史验收事实，不把旧限制用于覆盖新实现。
+本节是 2026-09-12 实现记录。以下缺少跨刷新持久化的判断仅适用于当时；快速回复和 Agent
+的稳定提交、流式观察与停止以文首记录为准。标准 API 不用工作台的提交身份代替上游调用记录。
 
 状态：轮次幂等已实现；后端测试和当前117项完整前端测试通过，localhost与127.0.0.1本地入口经真实BFF与实际FastAPI路由完成限定范围检查，后端使用独立临时SQLite、FakeProvider和内存对象存储，详见本轮验证记录。首次轮次响应丢失后使用同key重试，不重复创建Run/User Message或调用Responses；来源误拒绝及已保存快速回复刷新禁发已修复并验证。本工作项只让一次User Message/Run数据库提交能够重复确认，不启动或重试Provider，不等于完整回答已可恢复。
 

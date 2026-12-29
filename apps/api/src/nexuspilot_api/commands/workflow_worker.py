@@ -21,6 +21,7 @@ from nexuspilot_api.main import app, lifespan
 from nexuspilot_api.models import AgentWorkflowStatus, LlmAgentWorkflowExecution, LlmOutboxEvent
 from nexuspilot_api.models.quick_response import QuickResponseExecution
 from nexuspilot_api.services.quick_response_worker import execute_quick_response
+from nexuspilot_api.services.worker_heartbeat import worker_heartbeat
 
 
 async def execute_owned_job(factory, storage, registry, prices, claim):
@@ -35,11 +36,11 @@ async def execute_owned_job(factory, storage, registry, prices, claim):
 
 
 async def main():
-    """Poll only explicitly Worker-owned Outbox workflows; existing inline runs are untouched."""
+    """Report process liveness while polling Worker jobs; never claim standard HTTP calls."""
     if get_settings().workflow_execution_backend != "worker":
         raise RuntimeError("Worker backend is not enabled")
     owner = "worker-" + str(uuid.uuid4())
-    async with lifespan(app):
+    async with lifespan(app), worker_heartbeat(database_session_factory, owner):
         while True:
             from nexuspilot_api.services.user_interactions import expire_interactions
 

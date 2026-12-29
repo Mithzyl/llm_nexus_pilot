@@ -47,6 +47,7 @@ from nexuspilot_api.infrastructure.provider_registry import (
     create_price_catalog,
     create_provider_registry,
 )
+from nexuspilot_api.routers.platform_operations import router as operations_router
 from nexuspilot_api.routers.standard_ai import router as standard_ai_router
 from nexuspilot_api.services.model_attempt_recovery import monitor_interrupted_executions
 from nexuspilot_api.services.provider_endpoint_service import (
@@ -102,6 +103,7 @@ app = FastAPI(
 app.include_router(authentication_router)
 app.include_router(personal_keys_router)
 app.include_router(application_key_inventory_router)
+app.include_router(operations_router)
 app.include_router(application_router)
 app.include_router(account_link_app_router)
 app.include_router(resource_routers.api_router)
@@ -112,7 +114,7 @@ app.include_router(standard_ai_router)
 async def validation_error_handler(request: Request, error: RequestValidationError):
     """Redact credentials and rejected pool inputs while preserving other API error contracts."""
 
-    if request.url.path.startswith("/api/v1/internal/model-pools"):
+    if request.url.path.startswith(("/api/v1/internal/model-pools", "/api/v1/me/operations/")):
         return JSONResponse(
             status_code=422,
             content={"detail": "模型池配置格式无效，请检查字段、类型和取值范围。"},

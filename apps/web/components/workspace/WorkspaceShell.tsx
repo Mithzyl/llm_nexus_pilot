@@ -12,7 +12,7 @@ const sections = [
   ["keys", "API Key", "/settings/keys"],
 ] as const;
 
-type Area = (typeof sections)[number][0];
+type Area = (typeof sections)[number][0] | "operations";
 
 /** Listen to local changes and other tabs without storing any user or workspace content. */
 function subscribeTheme(listener: () => void) {

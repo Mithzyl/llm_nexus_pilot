@@ -157,15 +157,20 @@ def advances_model_output(event: StreamEvent) -> bool:
     } and bool(event.data.get("delta"))
 
 
+def _requires_single_dispatch(payload: ResponsesRequest) -> bool:
+    """Own retries at the pool or standard API boundary, including explicitly named models."""
+    return payload._pool_routed or payload._standard_owner is not None
+
+
 async def bounded_provider_stream(
-    events: AsyncIterator[StreamEvent], idle_seconds: float, *, pool_routed: bool = False,
+    events: AsyncIterator[StreamEvent], idle_seconds: float, *, prevent_retries: bool = False,
     first_wait: float | None = None,
 ) -> AsyncIterator[StreamEvent]:
     """Budget only time waiting on the adapter, excluding persistence and client backpressure.
 
     Repeated non-output frames spend the same allowance. Keep the caller's overall
     deadline and explicit cancellation independent of this per-progress timeout.
-    Limit routed HTTP sends inside the iterator only, never across a yield to a consumer.
+    Limit pool and standard API sends inside the iterator, never across a yield to a consumer.
     """
     loop = asyncio.get_running_loop()
     remaining = first_wait if first_wait is not None else idle_seconds
@@ -174,7 +179,7 @@ async def bounded_provider_stream(
             if remaining <= 0:
                 raise TimeoutError("No provider output")
             started = loop.time()
-            with single_dispatch() if pool_routed else nullcontext():
+            with single_dispatch() if prevent_retries else nullcontext():
                 async with asyncio.timeout(remaining):
                     event = await anext(events, None)
             if event is None:
@@ -280,7 +285,10 @@ class ModelInvocationService:
                 payload, self.settings.model_idle_timeout_seconds
             )
             provider_dispatch_may_have_started = True
-            async with watch_run_cancellation(self.db_session, payload.run_id), asyncio.timeout(
+            prevent_retries = _requires_single_dispatch(payload)
+            async with watch_run_cancellation(
+                self.db_session, payload.run_id, attempt_id=model_attempt_id
+            ), asyncio.timeout(
                 overall
             ), persist_stream_progress(
                 self.db_session, self.storage, request,
@@ -294,7 +302,7 @@ class ModelInvocationService:
                     async with asyncio.timeout(first_wait) as guard:
                         progress.on_output = lambda: guard.reschedule(loop.time() + idle)
                         try:
-                            with single_dispatch() if payload._pool_routed else nullcontext():
+                            with single_dispatch() if prevent_retries else nullcontext():
                                 response = await provider.generate(request)
                         finally:
                             progress.on_output = None
@@ -302,7 +310,7 @@ class ModelInvocationService:
                     response = None
                     async for event in bounded_provider_stream(
                         provider.stream(request), self.settings.model_idle_timeout_seconds,
-                        pool_routed=payload._pool_routed, first_wait=first_wait,
+                        prevent_retries=prevent_retries, first_wait=first_wait,
                     ):
                         received_event = True
                         if event.type == StreamEventType.TEXT_DELTA:
@@ -494,7 +502,7 @@ class ModelInvocationService:
                 first_wait=first_wait,
                 run_id=payload.run_id,
                 attempt_id=model_attempt.attempt_id,
-                pool_routed=payload._pool_routed,
+                prevent_retries=_requires_single_dispatch(payload),
             ):
                 received_event = True
                 event = self._scope_reasoning_event(event, model_attempt.attempt_id)
@@ -680,13 +688,13 @@ class ModelInvocationService:
         timeout_seconds: float | None,
         run_id: str,
         attempt_id: str | None = None,
-        pool_routed: bool = False,
+        prevent_retries: bool = False,
         first_wait: float | None = None,
     ) -> AsyncIterator[StreamEvent]:
         """Enforce stream deadlines and turn a failed frame or premature EOF into one error.
 
-        Raise inside the usage capture so the caller persists partial accounting and
-        releases the model slot before publishing the single public failure event.
+        Disable internal HTTP retries when requested. Raise within usage capture so the caller
+        persists partial accounting and releases the slot before publishing a failure event.
         """
 
         try:
@@ -698,12 +706,12 @@ class ModelInvocationService:
                 if attempt_id else nullcontext()
             )
             async with (
-                watch_run_cancellation(self.db_session, run_id),
+                watch_run_cancellation(self.db_session, run_id, attempt_id=attempt_id),
                 asyncio.timeout(timeout_seconds),
                 progress_context,
                 aclosing(bounded_provider_stream(
                     provider.stream(request), self.settings.model_idle_timeout_seconds,
-                    pool_routed=pool_routed, first_wait=first_wait,
+                    prevent_retries=prevent_retries, first_wait=first_wait,
                 )) as events,
             ):
                 async for event in events:
@@ -737,7 +745,7 @@ class ModelInvocationService:
     ) -> LlmModelAttempt:
         """Save projected messages, options and native/delegated source hashes before dispatch.
 
-        Reserve the App quota and any pool slot in the same transaction as STARTED.
+        Bind standard HTTP ownership, App quota and any pool slot atomically with STARTED.
         Bodies and the input manifest stay in object storage; SQL retains the URI.
         Private continuation is omitted. This record proves prepared input, not
         provider receipt or comprehension, including attempts cancelled before dispatch.
@@ -807,6 +815,10 @@ class ModelInvocationService:
         )
         from nexuspilot_api.features.identity.services.application_usage import reserve_attempt
 
+        if payload._standard_owner:
+            from nexuspilot_api.services.standard_ownership import bind_standard_attempt
+
+            await bind_standard_attempt(self.db_session, payload, attempt_id)
         reservation = await reserve_attempt(self.db_session, model_attempt, request)
         if payload._pool_routed:
             from nexuspilot_api.services.model_pool_routing import check_dispatch_slot
@@ -839,6 +851,9 @@ class ModelInvocationService:
             )
             model_attempt.raw_request_uri = stored_raw_request.uri
             await self.db_session.commit()
+        except HTTPException:
+            await self.db_session.rollback()
+            raise
         except asyncio.CancelledError:
             await self._cancel_model_attempt(model_attempt)
             raise

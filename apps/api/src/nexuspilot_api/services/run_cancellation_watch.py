@@ -11,8 +11,14 @@ from nexuspilot_api.models.enums import RunStatus
 
 
 @asynccontextmanager
-async def watch_run_cancellation(db: AsyncSession, run_id: str, *, poll_seconds: float = 0.5):
-    """Cancel the caller on durable cancellation; close the observer on every exit.
+async def watch_run_cancellation(
+    db: AsyncSession,
+    run_id: str,
+    *,
+    attempt_id: str | None = None,
+    poll_seconds: float = 0.5,
+):
+    """Fence standard dispatch after setup, observe cancellation and close on every exit.
 
     Read with independent short transactions, never concurrently use the caller's
     session. Closing a local HTTP connection cannot guarantee remote billing stops.
@@ -29,6 +35,11 @@ async def watch_run_cancellation(db: AsyncSession, run_id: str, *, poll_seconds:
 
     if await cancelled():
         raise asyncio.CancelledError()
+
+    if db.info.get("standard_claim"):
+        from nexuspilot_api.services.standard_ownership import permit_standard_dispatch
+
+        await permit_standard_dispatch(db, attempt_id)
 
     async def monitor():
         """Interrupt the provider wait only after explicit cancellation or observer failure."""

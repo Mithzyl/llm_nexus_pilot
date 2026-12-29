@@ -9,7 +9,6 @@ from anyio import CancelScope
 from fastapi import HTTPException
 from nexuspilot_models.contracts import StreamEventType
 from nexuspilot_models.errors import ModelProviderError
-from sqlalchemy import update
 
 from nexuspilot_api.core.config import get_settings
 from nexuspilot_api.features.identity.models.platform_access import ApplicationAccessPolicy
@@ -36,6 +35,11 @@ from nexuspilot_api.services.default_model import (
     require_default,
 )
 from nexuspilot_api.services.model_pool_routing import RouteNeeds, bind_pool_route, choose_member
+from nexuspilot_api.services.standard_ownership import (
+    close_standard_execution,
+    register_standard_execution,
+    standard_ownership,
+)
 from nexuspilot_api.services.tool_context import estimate_text_tokens
 
 
@@ -139,6 +143,7 @@ async def new_request(service, identity, body):
         payload._pool_routed = True
     if suggestions:
         payload = proposal_request(payload)
+    await register_standard_execution(db, payload)
     await db.commit()
     return payload
 
@@ -147,12 +152,7 @@ async def finish_request(db, run_id, status):
     """Publish exactly one terminal state and preserve cancellation if it already won."""
     with CancelScope(shield=True):
         await db.rollback()
-        await db.execute(
-            update(LlmRun)
-            .where(LlmRun.run_id == run_id, LlmRun.status == RunStatus.RUNNING)
-            .values(status=status, completed_at=utc_now())
-        )
-        await db.commit()
+        await close_standard_execution(db, run_id, status=status)
 
 
 def usage(result):
@@ -185,6 +185,12 @@ def envelope(body, payload):
 
 
 async def complete(service, payload, body):
+    """Keep ownership across admission, generation and publishing the validated result."""
+    async with standard_ownership(service.db_session, payload):
+        return await _complete(service, payload, body)
+
+
+async def _complete(service, payload, body):
     """Commit normalized results using the existing provider and audit service."""
     status = RunStatus.FAILED
     try:
@@ -232,7 +238,10 @@ async def stream_completion(service, payload, body, factory):
             db_session=db,
             settings=service.settings,
         )
-        async with aclosing(_stream_frames(invocation, payload, body)) as frames:
+        async with (
+            standard_ownership(db, payload),
+            aclosing(_stream_frames(invocation, payload, body)) as frames,
+        ):
             async for frame in frames:
                 yield frame
 

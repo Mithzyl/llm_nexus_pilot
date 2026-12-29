@@ -1,0 +1,96 @@
+.root {
+  width: min(1160px, 100% - var(--gutter) * 2);
+  margin: 0 auto;
+  padding: clamp(22px, 4vh, 52px) 0 80px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.root :is(button, input, select) {
+  min-height: 38px;
+  border-radius: 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  background: var(--page);
+  color: inherit;
+  font: inherit;
+  min-width: 0;
+  max-width: 100%;
+}
+.root :is(button, select) { cursor: pointer; }
+.root button:hover:enabled { background: var(--soft); }
+.root button.primary { background: var(--accent); color: var(--accent-contrast); }
+.root button.primary:hover:enabled { background: color-mix(in srgb, var(--accent) 86%, var(--page)); }
+.root h1 { font-size: clamp(24px, 3vw, 32px); margin: 4px 0 0; letter-spacing: -.035em; }
+.root h2 { font-size: 19px; margin: 0; }
+.root h3 { font-size: 15px; margin: 18px 0 8px; }
+.root a, .muted, .root small { color: var(--muted); }
+.root small { font-size: 13px; font-weight: normal; }
+.root p { margin: 5px 0; }
+.root code { font-size: 13px; }
+.root [role="alert"] { color: var(--danger); }
+.heading, .observation, .filters, .tabs, .pager, .editor {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+}
+.heading { justify-content: space-between; }
+.observation { margin: 18px 0 24px; gap: 6px 18px; color: var(--muted); }
+.good { color: var(--positive); }
+.warn, .root small.warn { color: var(--pending); }
+.metrics { display: grid; grid-template-columns: repeat(5, 1fr); gap: 16px; margin: 0 0 10px; }
+.metrics dt { color: var(--muted); }
+.metrics dd { font-size: 23px; font-weight: 620; margin: 2px 0; }
+.tabs { border-bottom: 1px solid var(--line); margin: 26px 0 18px; gap: 24px; }
+.tabs button { border: 0; border-radius: 0; color: var(--muted); padding: 8px 2px 12px; font-size: 15px; }
+.tabs [aria-pressed="true"] { color: var(--text); font-weight: 620; box-shadow: inset 0 -2px var(--text); }
+.filters { margin-bottom: 14px; }
+.filters input { flex: 1; }
+.pager { justify-content: flex-end; margin-top: 16px; }
+.columns, .root .run, .memberRow, .attempt {
+  display: grid;
+  grid-template-columns: 1.2fr .85fr 1.55fr 1fr 1.12fr 18px;
+  align-items: center; gap: 12px;
+  text-align: left;
+  padding: 13px 10px;
+  width: 100%;
+}
+.root .run { border: 0; border-top: 1px solid var(--subtle); border-radius: 0; }
+.run > :last-child { transition: transform 140ms ease; }
+.run:hover > :last-child { transform: scale(1.18); }
+.columns { font-size: 13px; color: var(--muted); }
+.run small, .memberRow small { display: block; margin-top: 3px; }
+.root .run[aria-expanded="true"], .detail { background: var(--panel); }
+.detail { padding: 12px 22px 20px; }
+.detail p code { color: var(--muted); }
+.attempt { grid-template-columns: 1.45fr 1fr 1fr; border-top: 1px solid var(--line); padding-inline: 0; }
+.resource { margin: 20px 0; }
+.resource + .resource { padding-top: 16px; border-top: 1px solid var(--line); }
+.member { margin-top: 16px; border-top: 1px solid var(--line); }
+.memberRow { grid-template-columns: 2fr .75fr 1fr 1.25fr auto; padding-inline: 0; }
+.editor { background: var(--panel); padding: 16px; gap: 16px; }
+.editor label { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.editor input[type="number"] { width: 100px; }
+.editor input[type="checkbox"] { width: 16px; }
+.picker { width: min(100%, 320px); }
+@media (prefers-reduced-motion: reduce) {
+  .run:hover > :last-child { transform: none; }
+}
+@media (max-width: 830px) {
+  .metrics { grid-template-columns: repeat(3, 1fr); }
+  .columns { display: none; }
+  .root .run, .memberRow { grid-template-columns: 1fr 1fr; padding-inline: 4px; gap: 9px; }
+  .run > :first-child, .memberRow > :first-child { grid-column: 1 / -1; }
+  .run small { display: inline; margin-left: 6px; }
+  .run > :last-child { justify-self: end; font-size: 18px; }
+  .attempt { grid-template-columns: 1fr; gap: 4px; }
+  .detail { padding: 12px; }
+  .filters select { flex: 1 1 38%; }
+  .filters input { flex-basis: 48%; }
+  .root :is(input, select) { font-size: 16px; }
+  .tabs { gap: 16px; }
+}
+@media (max-width: 550px) {
+  .metrics { grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .metrics dd { font-size: 20px; }
+  .root .run small { display: block; margin: 0; }
+  .editor label { width: 100%; justify-content: space-between; }
+  .memberRow button { grid-column: 1 / -1; }
+}

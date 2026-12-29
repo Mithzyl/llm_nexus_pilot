@@ -30,6 +30,10 @@ class Settings(BaseSettings):
         Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")],
         list[Annotated[str, Field(min_length=1, max_length=128)]],
     ] = Field(default_factory=dict, repr=False)
+    # Exact IDs of enabled browser accounts, independent of App memberships.
+    operations_user_ids: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(
+        default_factory=list, repr=False
+    )
     mcp_connections_json: SecretStr = SecretStr("{}")
     dynamic_python_enabled: bool = False
     memory_encryption_key: SecretStr | None = None

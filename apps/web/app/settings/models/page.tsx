@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
-import { listModels } from "../../../lib/api";
+import { listModels, nexusFetch } from "../../../lib/api";
 import {
   modelAvailabilityLabel,
   modelCapabilityLabels,
@@ -11,8 +11,9 @@ import {
 } from "../../../lib/model-directory-view";
 import type { ModelDirectoryEntry } from "../../../lib/types";
 
-/** Render the internal read-only stable model directory without exposing management credentials. */
+/** Render the stable directory; offer operational controls only to approved browser accounts. */
 export default function ModelSettingsPage() {
+  const [operator, setOperator] = useState(false);
   const [models, setModels] = useState<ModelDirectoryEntry[]>([]);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
 
@@ -33,6 +34,9 @@ export default function ModelSettingsPage() {
 
   useEffect(() => {
     const controller = new AbortController();
+    void nexusFetch<{ allowed: boolean }>("me/operations/access", { signal: controller.signal })
+      .then(({ allowed }) => setOperator(allowed))
+      .catch(() => { if (!controller.signal.aborted) setOperator(false); });
     void listModels(controller.signal, false)
       .then((entries) => {
         setModels(entries);
@@ -52,6 +56,7 @@ export default function ModelSettingsPage() {
           <h1>模型与能力</h1>
           <p>可用状态和能力来自服务端稳定模型记录；此页面不修改模型或供应商凭据。</p>
         </div>
+        {operator && <Link href="/settings/operations" prefetch={false}>平台运行管理</Link>}
         <Link href="/">返回对话</Link>
       </header>
 

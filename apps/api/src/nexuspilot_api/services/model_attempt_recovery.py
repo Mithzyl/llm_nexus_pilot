@@ -143,7 +143,9 @@ async def reconcile_interrupted_executions(factory) -> int:
             )
         )
         engine = db.bind
-    closed = 0
+    from nexuspilot_api.services.standard_ownership import reconcile_standard_executions
+
+    closed = await reconcile_standard_executions(factory)
     for identity in workflows:
         async with (
             engine.begin() as connection,

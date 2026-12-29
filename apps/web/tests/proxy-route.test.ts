@@ -314,6 +314,15 @@ test("application key writes need a browser session and matching CSRF, not opera
   } finally { globalThis.fetch = originalFetch; }
 });
 
+/** Do not silently discard a second identity on privileged read requests. */
+test("operations reject mixed credentials before resolving a user", async () => {
+  const path = "me/operations/overview";
+  for (const name of ["x-internal-api-key","x-application-id","x-external-user-id","authorization"]) {
+    const request = createRequest(path, {method:"GET", headers:{[name]:"foreign"}});
+    assert.equal((await GET(request,createContext(path))).status,403);
+  }
+});
+
 test("stops a business request when the browser session is unauthenticated", async () => {
   const upstreamUrls: string[] = [];
   globalThis.fetch = (async (input) => {

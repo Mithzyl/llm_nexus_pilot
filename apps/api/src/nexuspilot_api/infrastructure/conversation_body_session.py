@@ -209,9 +209,11 @@ class ConversationBodySession(AsyncSession):
             self._body_writing = False
 
     async def commit(self):
-        """Fence inline and Worker writes around the potentially slow object-store flush."""
+        """Fence standard, inline and Worker writes around a potentially slow object flush."""
         from nexuspilot_api.services.quick_response_ownership import verify_response_claim
+        from nexuspilot_api.services.standard_ownership import verify_standard_claim
 
+        await verify_standard_claim(self)
         await verify_response_claim(self)
         claim = self.info.get("workflow_execution_claim") or self.info.get("inline_execution_claim")
         if claim is not None:
@@ -223,6 +225,7 @@ class ConversationBodySession(AsyncSession):
         if claim is not None:
             await verify_execution_claim(self)
         await verify_response_claim(self)
+        await verify_standard_claim(self)
         await super().commit()
 
     async def execute(self, statement, params=None, **kwargs):

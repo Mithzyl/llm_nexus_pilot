@@ -355,6 +355,13 @@ export default function Home() {
     null,
   );
   const [executionMode, setExecutionMode] = useState<ExecutionMode>("response");
+  const modeSelectionRevision = useRef(0);
+
+  /** Count reselecting the highlighted button: it is still an explicit choice for the next turn. */
+  function chooseExecutionMode(mode: ExecutionMode) {
+    modeSelectionRevision.current += 1;
+    setExecutionMode(mode);
+  }
   const [reviewPolicy, setReviewPolicy] = useState<ReviewPolicy>("always");
   const [maxParallelAgents, setMaxParallelAgents] = useState<AgentParallelism>(1);
   const [reasoningDisplayPolicy, setReasoningDisplayPolicy] =
@@ -1201,11 +1208,12 @@ export default function Home() {
     });
   }
 
-  /** Recover by reading only. A disconnected submitter can confirm its turn from these snapshots. */
+  /** Restore execution facts without letting a late terminal read overwrite a new mode choice. */
   async function restoreAgentWorkflowForRun(
     runId: string,
     assistantLocalId?: string,
     onSnapshot?: (snapshot: SubmissionSnapshot) => void,
+    selectionAtStart = modeSelectionRevision.current,
   ) {
     resetAgentWorkflowFacts();
     const requestId = workflowRestoreRequestId.current;
@@ -1242,7 +1250,8 @@ export default function Home() {
       return;
     }
 
-    setExecutionMode("agent");
+    if (isAgentWorkflowCancellable(summary.status) ||
+        selectionAtStart === modeSelectionRevision.current) setExecutionMode("agent");
     onSnapshot?.(summary);
     setAgentWorkflow(summary);
     setMessages((current) => current.map((message) =>
@@ -1452,6 +1461,7 @@ export default function Home() {
    * Load one immutable conversation history and either its latest or explicitly requested Run.
    * Ignore late reads after another conversation, Run route or submission replaces this view.
    * Restore route identity separately from the sidebar page so project ownership survives refresh.
+   * Capture the mode choice before any reads; late history cannot override the next draft.
    * Restored cancellation is confirmed by the persisted Run, not a local response abort.
    */
   async function restoreSession(
@@ -1459,6 +1469,7 @@ export default function Home() {
     onSnapshot?: (snapshot: SubmissionSnapshot) => void,
   ) {
     const requestId = ++sessionRestoreRequestId.current;
+    const selectionAtStart = modeSelectionRevision.current;
     detachSubmissionView();
     const nextDraftStorageKey = conversationDraftStorageKey(sessionId, workspacePrincipal?.user_id);
     if (draftStorageKey.current !== nextDraftStorageKey) switchDraftContext(sessionId);
@@ -1516,6 +1527,7 @@ export default function Home() {
           latestRun.run_id,
           pendingAssistant?.local_id,
           onSnapshot,
+          selectionAtStart,
         );
       }
       if (sessionRestoreRequestId.current !== requestId) return;
@@ -3160,14 +3172,14 @@ export default function Home() {
                     <button
                       className={executionMode === "response" ? "active" : ""}
                       disabled={showStopAction}
-                      onClick={() => setExecutionMode("response")}
+                      onClick={() => chooseExecutionMode("response")}
                     >
                       快速回复
                     </button>
                     <button
                       className={executionMode === "agent" ? "active" : ""}
                       disabled={showStopAction}
-                      onClick={() => setExecutionMode("agent")}
+                      onClick={() => chooseExecutionMode("agent")}
                     >
                       Agent
                     </button>

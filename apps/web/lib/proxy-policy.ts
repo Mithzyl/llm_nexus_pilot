@@ -11,6 +11,14 @@ type AllowedRoute = {
  * the platform API key cannot become a general-purpose browser proxy.
  */
 const ALLOWED_ROUTES: readonly AllowedRoute[] = [
+  { method: "GET", pattern: ["me", "operations", "access"] },
+  { method: "GET", pattern: ["me", "operations", "overview"] },
+  { method: "GET", pattern: ["me", "operations", "applications"] },
+  { method: "GET", pattern: ["me", "operations", "runs"] },
+  { method: "GET", pattern: ["me", "operations", "runs", ":key"] },
+  { method: "GET", pattern: ["me", "operations", "pools"] },
+  { method: "GET", pattern: ["me", "operations", "pools", ":pool"] },
+  { method: "PATCH", pattern: ["me", "operations", "pools", ":pool"] },
   { method: "GET", pattern: ["runs", ":id", "interactions"] },
   { method: "POST", pattern: ["runs", ":id", "interactions", ":id", "reply"] },
   { method: "GET", pattern: ["auth", "registration"] },
@@ -118,12 +126,13 @@ const ALLOWED_ROUTES: readonly AllowedRoute[] = [
 ];
 
 /**
- * Match a decoded catch-all path against a fixed route shape and id slots.
+ * Match a decoded path against fixed shapes, including constrained pool IDs and UUIDs.
  */
 function matchesPattern(pathSegments: readonly string[], pattern: readonly RoutePatternSegment[]): boolean {
   return (
     pathSegments.length === pattern.length &&
     pattern.every((segment, index) => {
+      if (segment === ":pool") return /^[a-z][a-z0-9_-]{0,63}$/.test(pathSegments[index]);
       if (segment === ":app") return /^[a-z][a-z0-9_]{0,63}$/.test(pathSegments[index]);
       if (segment === ":key") return /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(pathSegments[index]);
       return segment === ":id" || segment === pathSegments[index];

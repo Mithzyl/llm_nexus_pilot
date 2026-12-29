@@ -3,6 +3,22 @@ import test from "node:test";
 
 import { isAllowedProxyRoute } from "../lib/proxy-policy";
 
+/** Operator reads and member edits must not turn the proxy into an internal admin tunnel. */
+test("operations pages have explicit paths, verbs and identifiers", () => {
+  const prefix = ["me", "operations"];
+  for (const tail of ["access","overview","pools","applications","runs"]) {
+    assert.ok(isAllowedProxyRoute("GET", [...prefix, tail]));
+    assert.equal(isAllowedProxyRoute("POST", [...prefix, tail]), false);
+  }
+  assert.ok(isAllowedProxyRoute("PATCH", [...prefix, "pools", "work-test"]));
+  assert.ok(isAllowedProxyRoute("GET", [...prefix, "runs", "00000000-0000-4000-b000-000000000001"]));
+  assert.equal(isAllowedProxyRoute("GET", ["internal","model-pools"]), false);
+  for (const value of ["..", "a/b", "%2E%2E", "1", ""]) {
+    assert.equal(isAllowedProxyRoute("PATCH", [...prefix, "pools", value]), false);
+    assert.equal(isAllowedProxyRoute("GET", [...prefix, "runs", value]), false);
+  }
+});
+
 /** Only the six approved management operations and the masked inventory reach the browser. */
 test("delegated application key management is separate from operator access", () => {
   assert.equal(isAllowedProxyRoute("GET", ["me", "application-keys"]), true);

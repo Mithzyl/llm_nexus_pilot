@@ -25,6 +25,7 @@ from nexuspilot_api.features.identity.resource_policy import (
 from nexuspilot_api.features.identity.routers.application_runs import authenticate_application
 from nexuspilot_api.main import app
 from nexuspilot_api.models import LlmMessage, LlmModelAttempt, LlmRun, LlmTask, User
+from nexuspilot_api.routers.platform_operations import require_operations
 
 # Explicit test inventories, not runtime grants. New independent endpoints require review here.
 APPLICATION_ROUTES = frozenset(
@@ -64,6 +65,16 @@ APPLICATION_ROUTES = frozenset(
         ("POST", "/app/agent-workflows/{workflow_execution_id}/cancel"),
     }
 )
+OPERATIONS_ROUTES = frozenset({
+    ("GET", "/me/operations/access"),
+    ("GET", "/me/operations/overview"),
+    ("GET", "/me/operations/pools"),
+    ("GET", "/me/operations/pools/{pool_id}"),
+    ("PATCH", "/me/operations/pools/{pool_id}"),
+    ("GET", "/me/operations/applications"),
+    ("GET", "/me/operations/runs"),
+    ("GET", "/me/operations/runs/{run_id}"),
+})
 BROWSER_KEY_ROUTES = frozenset(
     {
         ("GET", "/me/api-keys"),
@@ -114,6 +125,7 @@ def test_all_business_methods_have_exactly_one_policy():
         SHARED_ROUTES,
         APPLICATION_ROUTES,
         BROWSER_KEY_ROUTES,
+        OPERATIONS_ROUTES,
     )
     assert actual == set().union(*groups)
     for left, right in combinations(groups, 2):
@@ -127,10 +139,11 @@ def test_all_business_methods_have_exactly_one_policy():
 
 
 def test_independent_routes_install_their_required_authentication():
-    """A classified route must actually retain the required App or browser dependency."""
+    """Check actual App, browser and platform operator guards, not just route membership."""
     expected = {
         **dict.fromkeys(APPLICATION_ROUTES, authenticate_application),
         **dict.fromkeys(BROWSER_KEY_ROUTES, get_authenticated_principal),
+        **dict.fromkeys(OPERATIONS_ROUTES, get_authenticated_principal),
     }
     found = set()
     for route in app.routes:
@@ -139,7 +152,10 @@ def test_independent_routes_install_their_required_authentication():
         for method in route.methods:
             key = method, route.path.removeprefix("/api/v1")
             if key in expected:
-                assert expected[key] in dependency_calls(route.dependant), key
+                guards = dependency_calls(route.dependant)
+                assert expected[key] in guards, key
+                if key in OPERATIONS_ROUTES and key[1] != "/me/operations/access":
+                    assert require_operations in guards, key
                 found.add(key)
     assert found == expected.keys()
 
@@ -150,7 +166,7 @@ async def test_independent_routes_reject_missing_identity(resource_client, crede
     headers = {"X-Internal-API-Key": "test-internal-key-long-enough"}
     if credential == "invalid_bearer":
         headers["Authorization"] = "Bearer invalid-identity"
-    for method, path in sorted(APPLICATION_ROUTES | BROWSER_KEY_ROUTES):
+    for method, path in sorted(APPLICATION_ROUTES | BROWSER_KEY_ROUTES | OPERATIONS_ROUTES):
         response = await resource_client.request(
             method,
             concrete_path(path),

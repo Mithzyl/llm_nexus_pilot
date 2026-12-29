@@ -48,6 +48,7 @@ class ResponsesRequest(BaseModel):
 
     # Never accept a route or retry privilege from request metadata or a browser body.
     _pool_routed: bool = PrivateAttr(default=False)
+    _standard_owner: str | None = PrivateAttr(default=None)
     _retry_deadlines: tuple[float, float | None] | None = PrivateAttr(default=None)
 
     run_id: str

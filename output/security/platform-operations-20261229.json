@@ -1,0 +1,273 @@
+{
+  "date": "2026-12-29",
+  "scope": "Nexus platform operations, standard request interruption and independent Worker browser checks",
+  "base": "aa65d93 with local changes",
+  "environment": {
+    "isolated": true,
+    "registration": false,
+    "authentication": true,
+    "provider": "OpenAI-compatible adapter with httpx.MockTransport; no external model traffic",
+    "database": "Disposable MySQL 8.4, Alembic 20261229_0057",
+    "objects": "Disposable MinIO, stat_object on referenced requests and responses only",
+    "services": "Two loopback API processes, one independent workflow_worker, Next.js dev and real Chromium",
+    "production_changes": false,
+    "assistant_access": false
+  },
+  "commands": {
+    "backend_from_apps_api": "env NEXUSPILOT_AUTHENTICATION_ENABLED=false NEXUSPILOT_WORKFLOW_EXECUTION_BACKEND=inline NEXUSPILOT_REGISTRATION_ENABLED=false .venv/bin/pytest -q tests/test_standard_recovery.py tests/test_standard_ai.py tests/test_model_pool_routing.py tests/test_run_cancellation_watch.py tests/test_platform_operations.py tests/test_responses.py::test_platform_stream_deadline_preserves_observed_usage tests/test_resource_policy.py -k \"not resource_policy or independent_routes or exactly_one_policy\" --tb=short",
+    "frontend_from_apps_web": [
+      "npm run typecheck",
+      "node_modules/.bin/eslint app/page.tsx app/settings/operations app/settings/models/page.tsx components/workspace/WorkspaceShell.tsx lib/proxy-policy.ts 'app/api/nexus/[...path]/route.ts' tests/proxy-policy.test.ts tests/proxy-route.test.ts",
+      "node --import tsx --test --test-name-pattern=operations tests/proxy-policy.test.ts tests/proxy-route.test.ts",
+      "env NEXT_TELEMETRY_DISABLED=1 npm run build"
+    ],
+    "interactive_from_root": "env PYTHONPATH=apps/api/src:packages/models/src apps/api/.venv/bin/python apps/api/tests/manual_platform_operations.py",
+    "actions": [
+      "arm",
+      "wait for renewal",
+      "crash",
+      "race",
+      "status until both closed",
+      "verify",
+      "reject",
+      "browser actions including done to finish the first Agent",
+      "status",
+      "quit"
+    ]
+  },
+  "targeted_checks": {
+    "backend_passed": 55,
+    "ruff_changed_python": "passed",
+    "explicit_standard_timeout": {
+      "test": "test_explicit_standard_read_timeout_is_not_reposted",
+      "method": "Local HTTPX read timeout with two transport retries configured. Checked after the browser drill; explicit target only, no pool.",
+      "json_sends_before_after": [3, 1],
+      "sse_sends_before_after": [3, 1],
+      "http_status": 504,
+      "note": "The independent browser and storage drill below exercised auto, whose existing single-send guard was retained. The explicit-target change was then verified by directed tests, not a second browser claim."
+    },
+    "backend_deselected": 20,
+    "frontend_proxy_passed": 2,
+    "typescript": "passed",
+    "targeted_eslint": "passed",
+    "next_build": "passed",
+    "note": "Offline unit/ASGI tests override authentication and worker mode per scenario; the browser drill uses authenticated sessions and a real local Worker."
+  },
+  "access_and_editing_first_isolated_pass": {
+    "browser": "Ordinary login: no link, direct operations data denied (403). Operator: link and page accessible, filters retained after refresh.",
+    "version_check": "Two tabs read version 1. Priority 10 to 7 and capacity 1 to 2 saved as v2. A competing v1 edit was rejected with its draft intact. Disabled as v3; restored original settings as v4 and refreshed.",
+    "quota_observation": "Two interrupted App calls retained 8310 reserved tokens in this fixture. Two completed standard requests accounted for 34 reported mock tokens. Not an actual charge.",
+    "included_in_final_counts": false
+  },
+  "fault_drill_final_pass": {
+    "slots_per_model": 1,
+    "initial_admissions": [
+      {
+        "run_id": "d1a2f3a7-15a9-4e20-bc06-699d25a93878",
+        "request_type": "standard_chat",
+        "attempt_status": "STARTED",
+        "lease_expiry_seconds_after_creation": 80,
+        "remaining_seconds_at_crash": 58
+      },
+      {
+        "run_id": "586f0fb9-abbe-4cef-a423-de8a1d46d3fd",
+        "request_type": "standard_stream",
+        "attempt_status": "STARTED",
+        "lease_expiry_seconds_after_creation": 80,
+        "remaining_seconds_at_crash": 58
+      }
+    ],
+    "at_capacity_http_status": 503,
+    "transport_calls_before_and_after_reconciliation": [
+      2,
+      2
+    ],
+    "fault": "Killed only the process holding the JSON and SSE requests. No lease timestamps edited. API monitor reconciled JSON; two separate MySQL transactions raced for the expired SSE lease.",
+    "sse_competing_close_counts": [
+      0,
+      1
+    ],
+    "interrupted_attempts": 2,
+    "additional_dispatches_for_lost_requests": 0,
+    "fresh_request_http_status": 200,
+    "explicit_rejection": "Separate request: 429 before content on primary, then one allowed standby completion. No retry for either unknown outcome.",
+    "observed_worker_online": true,
+    "browser_observations": [
+      "Agent: refresh during the second call, then released the local stream and saw one saved final reply. Agent Workflow 941e9668-e26e-4a5b-ad56-3a86e0ca1eac.",
+      "A late historical workflow lookup overrode a Quick selection; the second task was an Agent and was explicitly cancelled after reload. Counted as Agent, not Quick.",
+      "After fix, delayed the real historical GET until the Quick click, then let it complete. Selection stayed Quick. Submitted a distinct Quick turn, reloaded, stopped in flight, reloaded again. No extra final reply.",
+      "Checked desktop and 390px viewport, actual mobile menu navigation, unknown outcome filters, failover order, per-attempt and tool association."
+    ],
+    "counts": {
+      "runs": 7,
+      "provider_transport_calls": 11,
+      "sql_attempts": 11,
+      "sql_started": 0,
+      "sql_outcome_unknown": 4,
+      "tool_proposals": 3,
+      "tool_dispatches": 3,
+      "tool_rows": 3,
+      "requests_with_tool_result": 3,
+      "minio_requests": 11,
+      "minio_responses_including_partial": 9
+    },
+    "runs": [
+      {
+        "run_id": "586f0fb9-abbe-4cef-a423-de8a1d46d3fd",
+        "kind": "standard_stream",
+        "status": "FAILED",
+        "tool_rows": 0,
+        "interruption": "outcome_unknown",
+        "attempts": [
+          {
+            "model": "ops-standby",
+            "status": "OUTCOME_UNKNOWN",
+            "input_tokens": null,
+            "output_tokens": null,
+            "request_object_bytes": 2233,
+            "response_object_bytes": 686
+          }
+        ]
+      },
+      {
+        "run_id": "d1a2f3a7-15a9-4e20-bc06-699d25a93878",
+        "kind": "standard_chat",
+        "status": "FAILED",
+        "tool_rows": 0,
+        "interruption": "outcome_unknown",
+        "attempts": [
+          {
+            "model": "test-model",
+            "status": "OUTCOME_UNKNOWN",
+            "input_tokens": null,
+            "output_tokens": null,
+            "request_object_bytes": 2232,
+            "response_object_bytes": null
+          }
+        ]
+      },
+      {
+        "run_id": "1dfbaa36-a8e2-41a2-93d0-96da61fb5d0d",
+        "kind": "standard_chat",
+        "status": "COMPLETED",
+        "tool_rows": 0,
+        "interruption": null,
+        "attempts": [
+          {
+            "model": "test-model",
+            "status": "COMPLETED",
+            "input_tokens": 12,
+            "output_tokens": 5,
+            "request_object_bytes": 2232,
+            "response_object_bytes": 181
+          }
+        ]
+      },
+      {
+        "run_id": "c1362d7a-b797-4c1e-962f-022e17574e49",
+        "kind": "standard_chat",
+        "status": "COMPLETED",
+        "tool_rows": 0,
+        "interruption": null,
+        "attempts": [
+          {
+            "model": "test-model",
+            "status": "FAILED",
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "request_object_bytes": 2232,
+            "response_object_bytes": null
+          },
+          {
+            "model": "ops-standby",
+            "status": "COMPLETED",
+            "input_tokens": 12,
+            "output_tokens": 5,
+            "request_object_bytes": 2234,
+            "response_object_bytes": 181
+          }
+        ]
+      },
+      {
+        "run_id": "d26b0562-1cd3-4e67-85ce-f91b6a7a31aa",
+        "kind": "agent",
+        "status": "COMPLETED",
+        "tool_rows": 1,
+        "interruption": null,
+        "attempts": [
+          {
+            "model": "test-model",
+            "status": "COMPLETED",
+            "input_tokens": 12,
+            "output_tokens": 5,
+            "request_object_bytes": 58175,
+            "response_object_bytes": 849
+          },
+          {
+            "model": "test-model",
+            "status": "COMPLETED",
+            "input_tokens": 12,
+            "output_tokens": 5,
+            "request_object_bytes": 59108,
+            "response_object_bytes": 799
+          }
+        ]
+      },
+      {
+        "run_id": "fc9f6133-b7c5-4ca5-8393-df204024b845",
+        "kind": "agent",
+        "status": "CANCELLED",
+        "tool_rows": 1,
+        "interruption": null,
+        "attempts": [
+          {
+            "model": "test-model",
+            "status": "COMPLETED",
+            "input_tokens": 12,
+            "output_tokens": 5,
+            "request_object_bytes": 58847,
+            "response_object_bytes": 849
+          },
+          {
+            "model": "test-model",
+            "status": "OUTCOME_UNKNOWN",
+            "input_tokens": null,
+            "output_tokens": null,
+            "request_object_bytes": 59776,
+            "response_object_bytes": 690
+          }
+        ]
+      },
+      {
+        "run_id": "a29d7337-dd40-4438-97ad-a7507eb7fc3f",
+        "kind": "quick",
+        "status": "CANCELLED",
+        "tool_rows": 1,
+        "interruption": null,
+        "attempts": [
+          {
+            "model": "test-model",
+            "status": "COMPLETED",
+            "input_tokens": 12,
+            "output_tokens": 5,
+            "request_object_bytes": 48339,
+            "response_object_bytes": 850
+          },
+          {
+            "model": "test-model",
+            "status": "OUTCOME_UNKNOWN",
+            "input_tokens": null,
+            "output_tokens": null,
+            "request_object_bytes": 49270,
+            "response_object_bytes": 690
+          }
+        ]
+      }
+    ]
+  },
+  "limitations": [
+    "Local synthetic users and model outputs. No claim about real upstream receipt, cancellation or billing.",
+    "The recovery sweeper closes expired owned attempts; an independent repeat HTTP POST is not deduplicated here. No legacy rows inferred dead from age.",
+    "Only the fixture schema was migrated. Manual browser interactions are not automated by the harness. Fixture processes stopped and storage retained."
+  ]
+}

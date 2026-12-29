@@ -1207,8 +1207,9 @@ button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px
   .app-shell { display: block; height: 100dvh; }
   .workspace { height: 100dvh; }
   .sidebar { position: fixed; inset: 0 auto 0 0; width: 280px; transform: translateX(-102%); transition: transform 200ms ease; box-shadow: 22px 0 55px var(--shadow); }
-  .sidebar.is-open { transform: translateX(0); }
-  .mobile-scrim { display: block; position: fixed; inset: 0; z-index: 20; border: 0; background: color-mix(in srgb, var(--text) 38%, transparent); }
+  /* Both menu and backdrop must cover the mobile composer and evidence drawer. */
+  .sidebar.is-open { transform: translateX(0); z-index: 60; }
+  .mobile-scrim { display: block; position: fixed; inset: 0; z-index: 59; border: 0; background: color-mix(in srgb, var(--text) 38%, transparent); }
   .sidebar-close, .mobile-menu { display: inline-grid; place-items: center; }
   .sidebar-close { margin-left: auto; }
   .topbar { padding: 0 15px; }
@@ -1259,7 +1260,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px
 .settings-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 28px; padding-bottom: 28px; border-bottom: 1px solid var(--line); }
 .settings-header h1 { margin: 8px 0 10px; font-size: clamp(25px, 4vw, 42px); letter-spacing: -.04em; }
 .settings-header p:not(.eyebrow) { max-width: 650px; margin: 0; color: var(--muted); line-height: 1.65; }
-.settings-header > a { flex: 0 0 auto; color: var(--text); font-size: 11px; text-underline-offset: 4px; }
+.settings-header > a { flex: 0 0 auto; color: var(--text); font-size: 14px; text-underline-offset: 4px; }
 .model-directory-list { display: grid; gap: 0; }
 .model-directory-item { padding: 27px 0; border-bottom: 1px solid var(--line); }
 .model-directory-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; }

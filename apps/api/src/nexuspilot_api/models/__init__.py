@@ -154,6 +154,7 @@ from nexuspilot_api.models.model_reasoning import (
     LlmProviderContinuationState,
     LlmReasoningBlock,
 )
+from nexuspilot_api.models.operations import StandardExecution, WorkerHeartbeat  # noqa: F401
 from nexuspilot_api.models.project_file import ProjectFile
 from nexuspilot_api.models.prompt_catalog import (
     LlmModelCatalogVersion,

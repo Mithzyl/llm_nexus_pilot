@@ -183,6 +183,10 @@
 
 ## 标准 AI 接口
 
+**2026-12-29：** [生产入口](../../deployments/production/README.md)已验证个人 Key 非流式 auto。
+[阶段 6](phase-6-platform-operations.md)首批补标准请求失联收尾：随 Run 登记执行权，续期不依赖流式输出，
+模型准入和改选须复核执行权。已发送而不能确认结果的调用保留未知状态与用量预留，不自动续写。
+
 **2026-12-23，P0 后端已实现，已完成离线接口冒烟。** 首批提供 OpenAI Chat Completions 的文本子集，
 让支持自定义端点的兼容客户端只改 Base URL、Key 和模型名即可调用。
 Nexus 对外作为服务提供方；已有 `openai_compatible` 是 Nexus 调用
