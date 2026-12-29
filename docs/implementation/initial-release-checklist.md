@@ -42,7 +42,7 @@
 
 ```text
 用户浏览器
-    │ HTTPS :443
+    │ HTTPS（默认 :443，当前部署 :8443）
     ▼
 Nginx ──► Web / Next.js BFF ──► FastAPI
                                  ├──► MySQL（身份、对话、运行、上下文）
@@ -54,6 +54,8 @@ Nginx ──► Web / Next.js BFF ──► FastAPI
 
 公网只指向 Nginx。工作台浏览器走 Web 和 `/api/nexus/*`。标准客户端只允许用 Nexus Bearer Key
 通过 HTTPS 访问 `GET /v1/models` 和 `POST /v1/chat/completions`；HTTP :80 不转发标准请求。
+独立工作台域名不提供 `/v1`，独立 API 域名不提供工作台。两个域名的证书分别续签和验证；
+旧 IP 入口单独管理。见[生产部署说明](../../deployments/production/README.md#独立工作台域名与自动续签)。
 不直连 FastAPI 端口，不开放其他 FastAPI 路径、MySQL、MinIO 或 Office。SSH 仅向管理来源开放。
 验收同时检查标准入口拒绝无凭据请求、工作台仍需登录、未批准的内部路径返回 404。
 
@@ -61,15 +63,15 @@ Nginx ──► Web / Next.js BFF ──► FastAPI
 
 | 组件 | 首版运行方式 | 网络及持久数据 |
 |---|---|---|
-| Nginx | 独立容器，负责证书、Host 校验、HTTPS、限流和流式转发 | 唯一发布 80/443；通过 edge 连接 Web，通过 standard_api 连接 Nexus API，不接入共享应用网络或数据库网络 |
-| Web | 拟新增生产镜像，执行现有生产 build/start 脚本 | 不发布 3000；只持有部署 Key，不持有内部 Key／Provider／数据库凭据 |
+| Nginx | 独立容器，负责证书、Host 校验、HTTPS、限流和流式转发 | 仅发布 HTTP 和 HTTPS；通过 edge 连接 Web，通过 standard_api 连接 Nexus API，不接入共享应用网络或数据库网络 |
+| Web | 生产镜像执行 build/start 脚本 | 不发布 3000；通过专用内部网络 workspace 访问 API，只持有部署 Key，不持有内部 Key／Provider／数据库凭据 |
 | API | 使用现有 API 镜像作为基础，补运行用户和权限检查 | 不发布 8000；连接 Web、数据库、MinIO和允许的 Provider 出站网络 |
 | MySQL | 独立容器，运行账号和迁移账号分开 | 不发布 3306；专用持久卷，限制普通应用账号的数据库权限 |
 | MinIO | 独立容器，私有 bucket；API 使用限定 bucket 的账号 | 不发布 9000/9001；专用数据卷，管理凭据只用于运维 |
 | Office 执行器 | 主机服务，由管理员控制，构建／检查镜像后启动 | 仅暴露受限 Unix Socket；API 不挂载 Docker Socket |
 | 文件清理／备份 | 由管理员配置定时任务并记录失败 | 调用现有精确对象键清理命令；不是模型执行 Worker |
 
-Compose 拟划分入口、Web→API、API→数据网络；数据库／存储网络使用内部网络，API 单独保留 Provider 出站连通性。不能把所有 API 网络设为禁止外连后期待模型调用正常。服务间使用 Compose 服务名，避免绑定临时容器 IP。网络原理依据 [Docker Compose Networking](https://docs.docker.com/compose/how-tos/networking/)。
+Compose 隔离入口、Web→API、API→数据网络；数据库／存储网络使用内部网络，API 单独保留 Provider 出站连通性。Web 不加入跨应用的 application 网络，避免将 api 解析至其他应用的同名服务。服务间使用 Compose 服务名，避免绑定临时容器 IP。网络原理依据 [Docker Compose Networking](https://docs.docker.com/compose/how-tos/networking/)。
 
 `internal: true`、未发布端口和防火墙共同组成部署检查；仍需核实 Docker 端口转发、IPv4／IPv6、主机管理来源和实际外部可达性。运维访问数据库／MinIO 管理端优先使用受控 SSH 隧道或临时受限管理入口，不永久公开管理端。
 

@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -59,10 +60,14 @@ def test_initializer_rejects_unsafe_origin_before_writing(tmp_path, origin):
     shutil.which("docker") is None, reason="Docker Compose required for rendered config"
 )
 def test_production_compose_only_publishes_ingress(tmp_path):
-    """Check isolated standard ingress, optional API hostname and read-only ACME webroot."""
+    """Keep workspace DNS unambiguous and authorize only configured browser origins."""
     directory = tmp_path / "config"
     MODULE.initialize(directory, "https://chat.example.test", tmp_path / "tls", "test")
     MODULE.write_environment(directory / "nginx-domain.env", {"NEXUS_API_HOST": "api.example.test"})
+    origins = "https://chat.example.test,https://nexus.example.test"
+    MODULE.write_environment(
+        directory / "workspace-origins.env", {"NEXUSPILOT_AUTHENTICATION_ALLOWED_ORIGINS": origins}
+    )
     environment = {
         key: value
         for key, value in os.environ.items()
@@ -90,6 +95,11 @@ def test_production_compose_only_publishes_ingress(tmp_path):
     assert result.returncode == 0, "Compose failed to parse generated configuration"
     config = json.loads(result.stdout)
     services = config["services"]
+    assert config["networks"]["workspace"]["internal"] is True
+    assert set(services["web"]["networks"]) == {"edge", "workspace"}
+    assert {name for name, s in services.items() if "workspace" in s["networks"]} == {"api", "web"}
+    assert urlsplit(services["web"]["environment"]["NEXUSPILOT_API_URL"]).hostname == "api"
+    assert services["api"]["environment"]["NEXUSPILOT_AUTHENTICATION_ALLOWED_ORIGINS"] == origins
     assert config["networks"]["standard_api"]["internal"] is True
     assert set(services["nginx"]["networks"]) == {"edge", "standard_api"}
     assert {

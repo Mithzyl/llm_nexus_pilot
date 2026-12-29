@@ -1,0 +1,13 @@
+
+server {
+    listen 443 ssl;
+    server_name ${NEXUS_WORKSPACE_HOST};
+    ssl_certificate /etc/nginx/tls/${NEXUS_WORKSPACE_HOST}/current/fullchain.pem;
+    ssl_certificate_key /etc/nginx/tls/${NEXUS_WORKSPACE_HOST}/current/privkey.pem;
+    if ($ssl_server_name != "${NEXUS_WORKSPACE_HOST}") { return 421; }
+    include /etc/nexus/proxy.inc;
+    # The browser talks only to the Web BFF. Keep standard calls on the API domain.
+    location = /v1 { return 404; }
+    location ^~ /v1/ { return 404; }
+    include /etc/nexus/workspace.inc;
+}

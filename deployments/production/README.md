@@ -1,12 +1,14 @@
 # NexusPilot 首次生产部署
 
 **2026-12-27 发布：** API 和 Worker 使用 `20261227-94beb7d`，Web 使用 `20261227-96860b8`，
-数据库版本 `20261226_0056`。本次标准入口在上述版本上增量更新生产 Compose、预检与 Nginx 模板；
-只重建 Nginx，未修改或重启业务容器。仅检出 `94beb7d` 不包含这次入口配置。
+数据库版本 `20261226_0056`。首次开放标准入口时只重建了 Nginx。2026-12-29 增加独立工作台
+域名时沿用这些业务镜像，分批替换 API 和 Web 容器以启用登录来源和独立网络，未迁移数据库。
+仅检出 `94beb7d` 不包含这两次入口配置。
 
 ## 标准 AI 公网入口
 
-使用 `https://<API 域名和端口>/v1` 作为客户端 Base URL；旧的工作台地址加 `/v1` 保持兼容。
+使用 `https://<API 域名和端口>/v1` 作为客户端 Base URL；旧 IP 地址加 `/v1` 保持兼容。
+新的工作台域名只提供登录与工作台，不接收标准模型请求。
 标准请求不走 Web 的浏览器代理。
 在生产部署中，Nginx 的 HTTPS 站点仅直连下列两个固定 API 路径，禁止查询串、尾斜杠及其他方法。
 不要先发 HTTP 等待重定向。正式域名使用系统默认信任库，不固定叶证书。只有旧的自签入口需要
@@ -48,7 +50,7 @@ Token。服务端仅 1 次模型调用、无重试，临时 Key 撤销后返回 
 1. 为域名添加指向入口 IPv4 的 A 记录（Cloudflare 选择 DNS only）。不要添加无效 AAAA。
    在私有配置目录中创建权限 0600 的 `nginx-domain.env`，仅写
    `NEXUS_API_HOST=api.example.com`。使用支持可选 env 文件的 Compose 2.24+。
-   不配置该文件时只启用原站。创建 `acme-webroot/.well-known/acme-challenge`，
+   不配置该文件时不启用独立 API 站点。创建 `acme-webroot/.well-known/acme-challenge`，
    让 Nginx 可读该目录及其公开验证文件，不放证书或其他数据。
 2. 使用原 Compose 文件和私有覆盖配置，仅更新 Nginx。确认 80 端口能从公网读取
    `http://api.example.com/.well-known/acme-challenge/<测试标记>` 并且普通 API 请求不走明文。
@@ -75,6 +77,52 @@ install -m 0700 deployments/production/install_api_certificate.sh /usr/local/sbi
    不给 Nginx 挂载 Docker Socket。首次安装成功不等同于已观察到未来的定时续签。
 5. 公网客户端移除旧证书路径，用系统默认信任核对模型目录、鉴权、工作台隔离和实际响应。
    单独检查原工作台证书到期日：API 域名续签不会更新工作台的 IP 证书。
+
+### 独立工作台域名与自动续签
+
+2026-12-29 生产入口：浏览器使用 [Nexus 工作台](https://nexus.mithfusion.site:8443/)，
+标准客户端继续使用 `https://api.mithfusion.site:8443/v1`。两站由同一 Nginx 按主机名和 TLS
+请求的域名区分，独立签发、安装和续签。宿主机 443 留给 Xray。旧 IP 入口保留原自签证书，
+不随域名证书续签。新域名使用同一用户库，浏览器不会把原 IP 的登录 Cookie 发给新域名，需要重新登录。
+
+1. 在 Cloudflare 添加单独的 A 记录，选择 DNS only、TTL Auto。保留 API 及原站配置。
+   在 `TLS_CERTS_DIR/workspace.hostname` 写入一行工作台域名，例如 `nexus.example.com`，
+   不加协议或端口。此文件不存在时不启用工作台域名。不要与原站或 API 域名重名。
+2. 在 `DEPLOY_CONFIG_DIR/workspace-origins.env`（权限 0600）写入
+   `NEXUSPILOT_AUTHENTICATION_ALLOWED_ORIGINS=https://192.0.2.1:8443,https://nexus.example.com:8443`。
+   将示例替换为实际来源，保留原有受信任来源；此文件覆盖 API 的同名变量，不允许用通配符。
+   运行生产预检，确认 Web 只通过内部网络 `workspace` 访问 `http://api:8000`，不加入可能同时
+   存在其他同名服务的跨应用网络 `application`。保留 Nginx 与 API 之间的 `standard_api` 网络。
+3. 使用当前发布的 Compose 配置及已有覆盖文件，在确认无在途任务并准备好临时健康实例后，
+   先给 API 添加网络和来源，再切换 Web。保持原有镜像、数据卷及 Worker。已有域名验证目录挂载时，
+   用 `docker exec nexuspilot-nginx-1 sh /etc/nexus/render.sh reload` 载入新模板。
+   从公网检查工作台域名下的 HTTP 80 验证文件；其他明文路径返回 404。
+4. 复用前述 acme.sh 和验证目录，在宿主机安装支持第四个参数的证书部署脚本。示例：
+
+```bash
+domain=nexus.example.com
+acme=/root/.acme.sh/acme.sh
+stage="/etc/nexuspilot/workspace-acme/$domain"
+install -d -m 0700 "$stage"
+install -m 0700 deployments/production/install_api_certificate.sh /usr/local/sbin/nexus-reload-api-certificate
+"$acme" --issue --server letsencrypt -d "$domain" --keylength ec-384 \
+  -w /etc/nexuspilot/config/acme-webroot
+"$acme" --install-cert --ecc -d "$domain" \
+  --key-file "$stage/privkey.pem" --fullchain-file "$stage/fullchain.pem" \
+  --reloadcmd "/usr/local/sbin/nexus-reload-api-certificate $domain 8443 nexuspilot-nginx-1 workspace"
+```
+
+5. 检查两份独立的续签配置和宿主机定时任务。第四个参数为 `workspace` 时仅切换工作台证书；
+   省略时仍为 `api`。两个部署脚本调用共用文件锁，避免同时改写 Nginx 配置。工作台重载后核对
+   证书及首页 200、匿名身份查询 401、标准模型目录 404；校验失败回退。保持 DNS 和验证目录可用。
+
+本次验收：Chrome 使用默认信任库，独立临时账号登录返回 200，刷新后登录会话未变化，
+身份与会话列表均返回 200。退出返回 204，此后身份查询返回 401。数据库复核该账号已停用，
+唯一登录会话已撤销，无对话运行和个人 Key。注册和忘记密码均保持关闭。原账号和业务记录保留。
+API 域名无 Key 查询仍返回 401，原 Xray 监听进程未更换。已用同一张工作台证书演练部署与重载，
+未强制重签；未来的自动续签结果仍需到期前观察。本次工作台验收未调用模型。
+当前工作台左下角“开发环境”是前端固定文字，并非服务端环境检测结果；验收依据为实际地址、
+证书和生产预检，不能以此文字判断后端部署环境。
 
 ## 历史部署说明
 
@@ -148,7 +196,7 @@ python3 deployments/production/initialize.py \
 
 证书目录需有 `fullchain.pem` 和 `privkey.pem`；挂载后必须能读取实际文件。若证书服务使用指向其他目录的符号链接，需要让目标文件也在正确挂载范围内，或安全复制到专用目录。私钥权限、可信证书链、域名、到期时间和续期后 Nginx reload 由运维确认。
 
-Compose 只发布 Nginx 80/443，其他服务不发布宿主端口。`.env` 可设置测试端口和 `BIND_ADDRESS=127.0.0.1`；实际公网开放前核对主机和云网络规则、IPv4/IPv6以及 SSH 管理来源。
+Compose 只发布 Nginx 的 HTTP 和 HTTPS 端口（默认 80/443，本机生产实例为 80/8443），其他服务不发布宿主端口。`.env` 可设置测试端口和 `BIND_ADDRESS=127.0.0.1`；实际公网开放前核对主机和云网络规则、IPv4/IPv6以及 SSH 管理来源。
 
 ## 2. 预检与构建
 

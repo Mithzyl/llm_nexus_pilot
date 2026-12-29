@@ -11,10 +11,11 @@ import os
 import stat
 import subprocess
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 def check(env_file: Path) -> list[str]:
-    """Check the rendered service boundaries, including the exclusive standard API network."""
+    """Check both private networks and match browser origins to configured TLS hostnames."""
     root = Path(__file__).resolve().parents[2]
     process = subprocess.run(
         [
@@ -77,6 +78,16 @@ def check(env_file: Path) -> list[str]:
         "application"
     ].get("internal"):
         raise ValueError("Data and application networks must be internal")
+    workspace_members = {
+        name for name, service in services.items() if "workspace" in service["networks"]
+    }
+    if (
+        not config["networks"].get("workspace", {}).get("internal")
+        or workspace_members != {"api", "web"}
+        or set(services["web"]["networks"]) != {"edge", "workspace"}
+        or web["NEXUSPILOT_API_URL"].rstrip("/") != "http://api:8000"
+    ):
+        raise ValueError("Workspace Web must use only its dedicated API network")
     standard_members = {
         name for name, service in services.items() if "standard_api" in service["networks"]
     }
@@ -116,6 +127,19 @@ def check(env_file: Path) -> list[str]:
         (Path(tls) / name).is_file() for name in ("fullchain.pem", "privkey.pem")
     ):
         raise ValueError("TLS certificate files are missing")
+    hostname_file = Path(tls) / "workspace.hostname"
+    if hostname_file.exists():
+        hostname = hostname_file.read_text().strip()
+        ingress = services["nginx"]["environment"]
+        port = urlsplit(ingress["PUBLIC_ORIGIN"]).port
+        new_origin = f"https://{hostname}" + (f":{port}" if port and port != 443 else "")
+        origins = {o.strip() for o in api["NEXUSPILOT_AUTHENTICATION_ALLOWED_ORIGINS"].split(",")}
+        if (
+            not hostname
+            or hostname in (ingress["NEXUS_HOST"], ingress.get("NEXUS_API_HOST"))
+            or not {ingress["PUBLIC_ORIGIN"], new_origin} <= origins
+        ):
+            raise ValueError("Workspace hostname must be distinct and both origins authorized")
     return [
         "only ingress publishes ports",
         "application privilege restrictions",
@@ -123,6 +147,7 @@ def check(env_file: Path) -> list[str]:
         "separate Web secrets",
         "internal networks",
         "dedicated standard API ingress network",
+        "workspace network and browser origins",
         "private config files",
         "TLS files present (trust and expiry require separate verification)",
     ]

@@ -1,23 +1,33 @@
 #!/usr/bin/env bash
-# acme.sh --reloadcmd: verify one staged chain, switch the API-only certificate
-# and check what Nginx serves. The workbench pair is never overwritten.
+# acme.sh --reloadcmd: rotate just the designated site's certificate. Preserve
+# existing API invocations without a fourth argument and the original IP pair.
 set -euo pipefail
 umask 077
 domain=${1:?pass the API hostname}
 port=${2:?pass the published HTTPS port}
 container=${3:-nexuspilot-nginx-1}
+site=${4:-api}
 [[ $domain =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]]
 [[ $port =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )) || exit 2
 [[ $container =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]+$ ]]
-[[ $(docker exec "$container" printenv NEXUS_API_HOST) == "$domain" ]]
 tls=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/etc/nginx/tls"}}{{.Source}}{{end}}{{end}}' "$container")
 [[ $tls == /* && -d $tls && $tls != / ]]
-source_dir=/etc/nexuspilot/api-acme/$domain
+case "$site" in
+    api)
+        [[ $(docker exec "$container" printenv NEXUS_API_HOST) == "$domain" ]]
+        ;;
+    workspace)
+        [[ $(<"$tls/workspace.hostname") == "$domain" ]]
+        ;;
+    *) echo "Unknown certificate site" >&2; exit 2 ;;
+esac
+source_dir=/etc/nexuspilot/$site-acme/$domain
 dest=$tls/$domain
 [[ ! -L $dest ]]
 install -d -m 0700 "$dest"
-exec 9>"$dest/install.lock"
-flock -n 9
+# Both site hooks regenerate the same Nginx config, so serialize their reloads.
+exec 9>"$tls/install.lock"
+flock -w 90 9
 chain=$source_dir/fullchain.pem
 [[ -s $chain && -s $source_dir/privkey.pem ]]
 openssl verify -purpose sslserver -verify_hostname "$domain" -untrusted "$chain" "$chain"
@@ -53,7 +63,7 @@ activate() {
 # On the first installation, revert to challenge-only HTTP if the TLS reload fails.
 rollback() {
     trap - EXIT
-    echo "Restoring the previous API certificate configuration" >&2
+    echo "Restoring the previous $site certificate configuration" >&2
     if [[ -n $previous ]]; then
         activate "$previous"
     else
@@ -66,16 +76,26 @@ rollback() {
 activate "$slot"
 trap rollback EXIT
 docker exec "$container" sh /etc/nexus/render.sh reload
+# Check actual host routing as well as certificate trust without any credentials.
+site_responds() {
+    local -a opts=(--noproxy '*' -sS --max-time 5 --resolve "$domain:$port:127.0.0.1" -o /dev/null -w '%{http_code}')
+    if [[ $site == workspace ]]; then
+        [[ $(curl "${opts[@]}" "https://$domain:$port/") == 200 ]] &&
+            [[ $(curl "${opts[@]}" "https://$domain:$port/api/nexus/auth/me") == 401 ]] &&
+            [[ $(curl "${opts[@]}" "https://$domain:$port/v1/models") == 404 ]]
+    else
+        [[ $(curl "${opts[@]}" "https://$domain:$port/v1/models") == 401 ]]
+    fi
+}
+
 # Wait for new workers. Check both the exact leaf and normal trust, without a
 # bearer credential, DNS override outside loopback, or a paid model request.
 for attempt in {1..10}; do
     serial=$(timeout 4 openssl s_client -connect "127.0.0.1:$port" -servername "$domain" \
         </dev/null 2>/dev/null | openssl x509 -serial -noout 2>/dev/null) || serial=
-    if [[ $serial == "$expected" ]] && [[ $(curl --noproxy '*' -sS --max-time 5 \
-        --resolve "$domain:$port:127.0.0.1" "https://$domain:$port/v1/models" \
-        -o /dev/null -w '%{http_code}') == 401 ]]; then
+    if [[ $serial == "$expected" ]] && site_responds; then
         trap - EXIT
-        echo "API certificate active; public trust and unauthenticated rejection verified"
+        echo "$site certificate active; public trust and site routing verified"
         exit 0
     fi
     sleep 1

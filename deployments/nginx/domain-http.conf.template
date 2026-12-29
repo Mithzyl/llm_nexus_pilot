@@ -1,7 +1,7 @@
 
 server {
     listen 80;
-    server_name ${NEXUS_API_HOST};
+    server_name ${CERTIFICATE_HOST};
     # Only token filenames, never a directory listing, an API or a redirect.
     location ~ ^/\.well-known/acme-challenge/[A-Za-z0-9_-]+$ {
         limit_except GET { deny all; }

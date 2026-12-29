@@ -81,10 +81,14 @@ services:
 
   api:
     <<: *api
-    env_file: ["${DEPLOY_CONFIG_DIR}/api.env"]
+    env_file:
+      - ${DEPLOY_CONFIG_DIR}/api.env
+      - path: ${DEPLOY_CONFIG_DIR}/workspace-origins.env
+        required: false
     command: [uvicorn, nexuspilot_api.main:app, --app-dir, src, --host, 0.0.0.0, --port, "8000", --no-proxy-headers]
     networks:
       application: {}
+      workspace: {}
       data: {}
       egress: {}
       standard_api:
@@ -121,7 +125,7 @@ services:
       context: ../..
       dockerfile: apps/web/Dockerfile
     env_file: ["${DEPLOY_CONFIG_DIR}/web.env"]
-    networks: [edge, application]
+    networks: [edge, workspace]
     init: true
     read_only: true
     tmpfs: ["/tmp:rw,nosuid,nodev,size=67108864,mode=1777"]
@@ -180,6 +184,8 @@ services:
 
 networks:
   edge: {}
+  # Web must resolve "api" only on its own network, not the cross-App bridge.
+  workspace: {internal: true}
   # Separate from the shared application network where another App may also be named "api".
   standard_api: {internal: true}
   application: {internal: true}

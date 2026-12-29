@@ -176,6 +176,22 @@ def check_dedicated_api_domain(anonymous):
         assert status == 404, (path, status)
 
 
+def check_workspace_domain(anonymous):
+    """Check the login shell and deny direct backend and standard API paths on this hostname."""
+    for path, expected in (
+        ("/", 200),
+        ("/api/nexus/auth/me", 401),
+        ("/api/nexus/sessions", 401),
+        ("/v1/models", 404),
+        ("/v1/chat/completions", 404),
+        ("/api/v1/sessions", 404),
+        ("/openapi.json", 404),
+        ("/docs", 404),
+    ):
+        status = anonymous.request("GET", path)[0]
+        assert status == expected, (path, status, expected)
+
+
 def before(directory):
     """Check workspace and key-only ingress, accounts, file inputs and delayed SSE."""
     a, b, anonymous = (
