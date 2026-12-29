@@ -60,7 +60,7 @@ def test_initializer_rejects_unsafe_origin_before_writing(tmp_path, origin):
     shutil.which("docker") is None, reason="Docker Compose required for rendered config"
 )
 def test_production_compose_only_publishes_ingress(tmp_path):
-    """Keep workspace DNS unambiguous and authorize only configured browser origins."""
+    """Check public ingress isolation and keep reset-only mail settings on the API."""
     directory = tmp_path / "config"
     MODULE.initialize(directory, "https://chat.example.test", tmp_path / "tls", "test")
     MODULE.write_environment(directory / "nginx-domain.env", {"NEXUS_API_HOST": "api.example.test"})
@@ -68,6 +68,13 @@ def test_production_compose_only_publishes_ingress(tmp_path):
     MODULE.write_environment(
         directory / "workspace-origins.env", {"NEXUSPILOT_AUTHENTICATION_ALLOWED_ORIGINS": origins}
     )
+    recovery = {
+        "NEXUSPILOT_REGISTRATION_ENABLED": "false",
+        "NEXUSPILOT_PASSWORD_RESET_ENABLED": "true",
+        "NEXUSPILOT_REGISTRATION_SMTP_PASSWORD": "test-only-sender",
+        "NEXUSPILOT_REGISTRATION_VERIFICATION_KEY": "test-only-verifier",
+    }
+    MODULE.write_environment(directory / "password-recovery.env", recovery)
     environment = {
         key: value
         for key, value in os.environ.items()
@@ -84,6 +91,8 @@ def test_production_compose_only_publishes_ingress(tmp_path):
             str(ROOT / "deployments/compose/docker-compose.production.yml"),
             "--profile",
             "operations",
+            "--profile",
+            "worker",
             "config",
             "--format",
             "json",
@@ -95,6 +104,11 @@ def test_production_compose_only_publishes_ingress(tmp_path):
     assert result.returncode == 0, "Compose failed to parse generated configuration"
     config = json.loads(result.stdout)
     services = config["services"]
+    api_env = services["api"]["environment"]
+    for name, value in recovery.items():
+        assert api_env.get(name) == value, name
+    for service in ("worker", "web", "migrate", "nginx"):
+        assert not (recovery.keys() & services[service].get("environment", {}).keys())
     assert config["networks"]["workspace"]["internal"] is True
     assert set(services["web"]["networks"]) == {"edge", "workspace"}
     assert {name for name, s in services.items() if "workspace" in s["networks"]} == {"api", "web"}

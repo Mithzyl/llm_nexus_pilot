@@ -118,7 +118,8 @@ install -m 0700 deployments/production/install_api_certificate.sh /usr/local/sbi
 
 本次验收：Chrome 使用默认信任库，独立临时账号登录返回 200，刷新后登录会话未变化，
 身份与会话列表均返回 200。退出返回 204，此后身份查询返回 401。数据库复核该账号已停用，
-唯一登录会话已撤销，无对话运行和个人 Key。注册和忘记密码均保持关闭。原账号和业务记录保留。
+唯一登录会话已撤销，无对话运行和个人 Key。域名验收时两个开关均关闭；随后单独启用了密码找回。
+原账号和业务记录保留。
 API 域名无 Key 查询仍返回 401，原 Xray 监听进程未更换。已用同一张工作台证书演练部署与重载，
 未强制重签；未来的自动续签结果仍需到期前观察。本次工作台验收未调用模型。
 当前工作台左下角“开发环境”是前端固定文字，并非服务端环境检测结果；验收依据为实际地址、
@@ -193,6 +194,51 @@ python3 deployments/production/initialize.py \
 | `storage-init.env` | 初始化私有 bucket 和限定应用账号的一次性运维凭据 |
 
 只向 `api.env` 添加真实 Provider Key；Provider 地址仍在数据库中。不要把真实密钥写进 Compose、镜像或 `NEXT_PUBLIC_` 变量。初始生成的配置不包含可调用的 Provider Key。
+
+### 仅启用已有账号的密码找回（可选）
+
+2026-12-29 生产验收：Chrome 登录页显示“忘记密码”、不显示注册入口。通过该页面只提交
+1 次申请，API 记录 1 次投递，Resend 显示 Delivered，收件人已确认收到邮件。
+本次只验收到收件，未提交验证码或更改生产密码。
+已在 Resend 撤销未使用的旧发送密钥，刷新列表确认旧密钥已移除，正式发送密钥及其使用记录仍在。
+撤销后未重复发送测试邮件。
+正式 API 使用原镜像，Web、Worker、Nginx、MySQL、MinIO 未重启。部署后核对邮件发送密钥和
+验证码加密密钥仅存在于 API，不在 Web、Worker 或 Nginx 的环境变量中。
+
+工作台的“忘记密码”和“注册账号”是两个独立开关。原有邮箱密码登录不需要邮件验证码。
+生产 Compose 仅让 API 加载 `DEPLOY_CONFIG_DIR/password-recovery.env`，不要将邮件密钥放入
+API 与 Worker 共用的 `api.env`。该可选文件不由初始化器生成；放在仓库之外，由部署账号
+持有，权限 0600。以下为发信配置示意，两个占位值必须分别使用独立的私密值：
+
+```dotenv
+NEXUSPILOT_REGISTRATION_ENABLED=false
+NEXUSPILOT_PASSWORD_RESET_ENABLED=true
+NEXUSPILOT_REGISTRATION_VERIFICATION_KEY=<独立生成并持久保存的Fernet密钥>
+NEXUSPILOT_REGISTRATION_SMTP_HOST=smtp.resend.com
+NEXUSPILOT_REGISTRATION_SMTP_PORT=587
+NEXUSPILOT_REGISTRATION_SMTP_STARTTLS=true
+NEXUSPILOT_REGISTRATION_SMTP_USERNAME=resend
+NEXUSPILOT_REGISTRATION_SMTP_PASSWORD=<仅限发信域名的Resend发送密钥>
+NEXUSPILOT_REGISTRATION_SMTP_SENDER=noreply@notify.mithfusion.site
+```
+
+1. 在 [Resend Domains](https://resend.com/domains) 添加发信子域名，按实际面板逐条核对
+   [Cloudflare 记录](https://resend.com/docs/guides/dns/cloudflare)。不要照抄示例值。验证为
+   Verified 后启用发送，收件保持关闭；不修改根域名 MX。此次 `notify.mithfusion.site`
+   使用一条 DKIM TXT 与两条 DNS only CNAME。
+2. 新建 [Sending access](https://resend.com/docs/dashboard/api-keys/permissions) 密钥，
+   限定已验证子域名。按 [SMTP 要求](https://resend.com/docs/send-with-smtp) 验证加密连接与认证。
+   验证码加密密钥和发信密钥不可复用，也不要在容器重启时重新生成。
+3. 核对 API 能访问 `password_reset_challenges`，确认无在途请求后按原有生产覆盖配置更新
+   API 容器；已应用密码找回迁移的实例不需要再次迁移或重建 Web。登录页应只新增“忘记密码”。
+   `GET /api/nexus/auth/password-reset` 应返回 `enabled: true`，
+   `GET /api/nexus/auth/registration` 仍为 `enabled: false`。
+4. 只使用获授权的现有邮箱验收。申请接口为避免泄露账号存在性会统一应答，HTTP 200 不代表收件成功。
+   分别确认服务端提交、供应商投递和收件箱实际收到。验证码有效期 15 分钟，仅收到邮件不会修改密码；
+   完成重置后原浏览器会话失效。停用找回时将 `NEXUSPILOT_PASSWORD_RESET_ENABLED` 设为
+   `false` 并更新 API 容器，不开启注册。
+
+### HTTPS 证书与端口
 
 证书目录需有 `fullchain.pem` 和 `privkey.pem`；挂载后必须能读取实际文件。若证书服务使用指向其他目录的符号链接，需要让目标文件也在正确挂载范围内，或安全复制到专用目录。私钥权限、可信证书链、域名、到期时间和续期后 Nginx reload 由运维确认。
 

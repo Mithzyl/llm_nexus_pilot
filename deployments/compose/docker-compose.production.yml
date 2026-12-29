@@ -85,6 +85,9 @@ services:
       - ${DEPLOY_CONFIG_DIR}/api.env
       - path: ${DEPLOY_CONFIG_DIR}/workspace-origins.env
         required: false
+      # Only the browser authentication API sends password recovery mail.
+      - path: ${DEPLOY_CONFIG_DIR}/password-recovery.env
+        required: false
     command: [uvicorn, nexuspilot_api.main:app, --app-dir, src, --host, 0.0.0.0, --port, "8000", --no-proxy-headers]
     networks:
       application: {}
