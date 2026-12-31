@@ -1,4 +1,4 @@
-"""Durable evidence for one-shot standard requests and independent Worker liveness."""
+"""Durable evidence for one-shot HTTP executions and independent Worker liveness."""
 
 from datetime import datetime
 
@@ -14,6 +14,7 @@ class StandardExecution(Base):
     __tablename__ = "standard_executions"
     __table_args__ = (Index("ix_standard_expiry", "closed_at", "expires_at"),)
     run_id: Mapped[str] = mapped_column(ForeignKey("llm_runs.run_id"), primary_key=True)
+    entry_point: Mapped[str] = mapped_column(String(16), server_default="standard")
     owner: Mapped[str] = mapped_column(String(36))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     attempt_id: Mapped[str | None] = mapped_column(String(36))

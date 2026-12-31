@@ -35,6 +35,7 @@ from nexuspilot_api.schemas.model_attempts import (
 )
 from nexuspilot_api.schemas.pagination import CursorPage
 from nexuspilot_api.services.lookups import require_run, require_task
+from nexuspilot_api.services.standard_ownership import require_composable_run
 
 
 @dataclass(frozen=True)
@@ -58,9 +59,9 @@ async def create_model_attempt(
     run_id: str,
     payload: ModelAttemptCreate,
 ) -> LlmModelAttempt:
-    """Save one model call and add its estimated cost to the owning run atomically."""
+    """Record a caller-owned attempt and cost without borrowing a one-shot HTTP Run."""
 
-    await require_run(db_session, run_id)
+    await require_composable_run(db_session, run_id, lock_run=True)
     if payload.task_id:
         task = await require_task(db_session, payload.task_id)
         if task.run_id != run_id:

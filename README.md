@@ -46,7 +46,9 @@ Search、真实 MySQL/MinIO 本地联调。后续真实Fetch在DeepSeek首页成
 - Docker Compose 本地基础设施定义。
 - OpenAI、DeepSeek、Anthropic 和 Gemini 的独立 Provider codec；
 - 可配置的通用 OpenAI Chat Completions 兼容 Provider；
-- 单一 `POST /api/v1/responses` 普通生成和 SSE 流式接口；
+- 单一 `POST /api/v1/responses` 普通生成和 SSE 流式接口；在新建、无会话的 Run 上可显式选择
+  [`run_lifecycle: "standalone"`](docs/implementation/phase-2-llm-core-capabilities.md#通用模型调用的-run-归属) 让平台管理一次生成，省略时兼容原编排；
+- 平台管理员可在「模型目录 → 平台运行管理 → [历史预览](docs/implementation/phase-6-platform-operations.md#历史-run-只读修正预览)」只读核对历史待处理 Run。运行本批代码前需迁移到 `20261230_0058`，无须开放注册；
 - 文件执行环境：`deployments/file-runtime` 提供 Office/Poppler Linux 镜像，以及本机 Unix Socket 执行器。API 不直接访问 Docker；PDF/DOCX/XLSX/PPTX 在独立无网络容器中提取正文、表格及位置。构建、配置与云端验收要求见[文件执行环境说明](docs/implementation/phase-7-tool-runtime-plan.md#预装文件执行环境)；
 - 文件输入：浏览器可上传 UTF-8 文本、CSV/TSV、JSON，以及配置执行器后的 PDF 正文和 DOCX/XLSX/PPTX；原件与固定解析结果保存在 MinIO，同一会话后续快速回复和 Agent 节点可复用之前附件的文字/表格，每轮保存来源与内容快照。支持私有文件列表、下载与删除。两种模式均自动向模型提供当前回合允许读取的附件工具，由模型决定是否调用，无需选择“读取附件”；本地验证范围见[工具主计划](docs/implementation/phase-7-tool-runtime-plan.md#首批附件工具实现与运行2026-10-09)。OCR、跨版本解析缓存尚未实现；Python接入见下项，Shell不向模型开放。上传限制见[文件上传说明](docs/implementation/phase-2-llm-core-capabilities.md#正式文件上传2026-年-9-月-16-日)；
 - 本地任务执行器：`deployments/task-runtime` 提供隔离执行环境；原生 Agent 已通过显式用户授权接入 Python、调用记录和 Artifact，Shell 不向模型开放。使用 `make task-runtime-build`、`make task-runtime-test` 构建和检查。目录、资源限制与运行方式见[任务执行器说明](docs/implementation/phase-7-tool-runtime-plan.md#本地执行器实现与运行2026-10-09)；

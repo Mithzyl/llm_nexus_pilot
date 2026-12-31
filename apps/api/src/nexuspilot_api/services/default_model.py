@@ -108,7 +108,7 @@ async def resolve_run_default(
 
 
 async def resolve_response_model(db, registry, payload):
-    """Pin a workspace target, accounting for the automatic tools provided by the server."""
+    """Pin a workspace or standalone target; the latter owns its own failure handling."""
     if payload.provider is not None:
         return payload
     whole_turn = payload.current_user_message_id and not payload.task_id and not payload.tools
@@ -145,6 +145,7 @@ async def resolve_response_model(db, registry, payload):
         close_on_failure=bool(whole_turn),
         message_id=payload.current_user_message_id,
         stream=payload.stream,
+        entry_point="standalone" if payload.run_lifecycle == "standalone" else "quick",
     )
     resolved = payload.model_copy(
         update={"provider": target.provider, "model": target.model_identifier}

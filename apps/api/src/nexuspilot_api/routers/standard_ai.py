@@ -5,7 +5,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from nexuspilot_models.errors import ModelProviderError
 
@@ -23,7 +23,7 @@ from nexuspilot_api.features.identity.services.standard_identity import (
     standard_identity,
 )
 from nexuspilot_api.infrastructure.database import get_database_session_factory
-from nexuspilot_api.routers.common import DatabaseSessionDependency
+from nexuspilot_api.routers.common import ClosingStream, DatabaseSessionDependency
 from nexuspilot_api.schemas.standard_ai import ChatInput
 from nexuspilot_api.services.standard_ai import (
     available_models,
@@ -116,7 +116,7 @@ async def chat(
     service: ModelInvocationServiceDependency,
     factory: Annotated[Any, Depends(get_database_session_factory)],
 ):
-    """Normalize public text, delivering errors as HTTP before the first SSE response byte."""
+    """Check the first event before HTTP success and retain it for disconnect-safe delivery."""
     payload = await new_request(service, identity, body)
     if not body.stream:
         return await complete(service, payload, body)
@@ -134,14 +134,5 @@ async def chat(
                 yield event(safe_error(exc)[1])
 
     return ClosingStream(
-        stream(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"}
+        stream(), source=frames, media_type="text/event-stream", headers={"X-Accel-Buffering": "no"}
     )
-
-
-class ClosingStream(StreamingResponse):
-    """Close both generators if the transport goes away during send, not only during anext."""
-
-    async def stream_response(self, send):
-        """Release the stream-owned transaction when an interrupted send stops iteration."""
-        async with aclosing(self.body_iterator):
-            await super().stream_response(send)

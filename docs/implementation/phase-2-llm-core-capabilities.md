@@ -1,5 +1,33 @@
 # 第二阶段：LLM 核心能力规划与实施说明
 
+## 通用模型调用的 Run 归属
+
+运行 P0-1：一次性生成与调用方编排共用 `POST /api/v1/responses`。Run 由同一身份先通过
+`POST /api/v1/runs` 创建。新增可选字段 `run_lifecycle`，不是 Provider 参数，也不是权限声明。
+
+| 选择 | 谁负责结束 Run |
+|---|---|
+| 省略 | 保持旧规则：绑定当前用户消息的完整对话由快速回复处理；无锚点的通用调用只记模型调用，不替多轮调用方结束 Run |
+| `caller_managed` | 显式保留无消息锚点的调用方编排；不是接管他人执行、跳过鉴权或强制改终态的开关 |
+| `standalone` | 仅用于全新、无会话、无 Task/工作流/应用执行、无既有调用的一次性请求；Nexus 在模型准入前领取，负责本轮结束 |
+
+示例：`{"run_id":"<新建的 Run ID>","run_lifecycle":"standalone","model":"auto","input":"汇总以下数据…","stream":false}`。
+仅需要标准文本生成也可直接使用 `/v1/chat/completions`，无需预建 Run。调用方的 `run_type`
+（如 `operations_summary`）仅是业务分类，不作为凭据或自动收尾依据。一次性请求不能带消息锚点、
+工具定义、工具历史、Task 或续接；不创建对话、工作流或额外模型调用。已有响应外形、SSE 事件协议不变。
+
+一次性请求原子领取 PENDING → RUNNING；成功、错误/超时、取消分别结束为 COMPLETED、FAILED、CANCELLED。
+已受理后默认模型不可用也要收尾；请求格式或资源归属校验未通过则不领取。重复提交不能再次派发，
+包括改为旧调用方式；完成不表示客户端已成功收件。已确认的用量保留，无法确定的结果或费用不记为零。
+失联规则见[阶段 10](phase-10-rabbitmq-task-execution-plan.md#中断的模型调用与并发名额)。
+
+HTTP 422 表示参数不兼容；资源仍按原身份校验，非本人 Run 返回 404。一次性 Run 的重复领取或
+归属冲突返回 409，不重发、不重播旧正文。收到断连或不确定的响应时先查询原 Run，不能另建 Run
+假定前次未执行。同一请求仅保留模型池已确认拒绝且无输出时的原有改选规则。
+`caller_managed` 不提供结束任意 Run 的权限，本批也不新增外部提交终态接口。
+普通调用与流式调用分别记作 `standalone_generation`、`standalone_stream`；
+管理页根据执行凭证识别「独立生成」，不改变个人 Key 或 App 的调用归属。
+
 ### 快速回复执行进度与正文恢复（已实现，本地模拟验收）
 
 按当前用户和 Run 查询已受理的快速回复，从保存的事件按序读取公开进度与本轮正文。
@@ -463,7 +491,7 @@ Nexus接收端选择器代码已接入共享分页及Run授权，稳定提交记
 
 ## 2026-10-18 快速回复整轮状态修复
 
-`ConversationResponseService` 在 HTTP Responses 入口管理绑定用户消息的快速回复 Run。校验消息属于该 Run 和会话后，条件更新 pending → running，拒绝重复执行或已由 Task/Workflow 管理的 Run。普通模型服务仍只管理 Attempt；自动文件工具的多个模型轮次结束前，不将整个 Run 标为完成。整轮响应完成、失败、客户端取消及无终止事件退出，分别保存 Run 终态；终态先提交，再发送 SSE 终止事件。无当前用户消息、带 Task 或外部 tools 的通用调用保持原有职责，不擅自结束其 Run。
+`ConversationResponseService` 在 HTTP Responses 入口管理绑定用户消息的快速回复 Run。校验消息属于该 Run 和会话后，条件更新 pending → running，拒绝重复执行或已由 Task/Workflow 管理的 Run。普通模型服务仍只管理 Attempt；自动文件工具的多个模型轮次结束前，不将整个 Run 标为完成。整轮响应完成、失败、客户端取消及无终止事件退出，分别保存 Run 终态；终态先提交，再发送 SSE 终止事件。未显式选择一次性执行的通用调用保持原有职责，见[Run 归属](#通用模型调用的-run-归属)。
 
 Run 的 completed 表示本轮生成结束，不保证前端保存 Assistant 消息成功；保存失败仍须单独显示。cancelled 表示本地执行已停止，不代表供应商已停止计费，Attempt 的 outcome_unknown 和迟到用量规则保持不变。进程硬退出的自动恢复未在本次实现，不得仅凭超时把未知调用标记成功。
 

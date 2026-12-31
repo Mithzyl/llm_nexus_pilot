@@ -745,13 +745,19 @@ class ModelInvocationService:
     ) -> LlmModelAttempt:
         """Save projected messages, options and native/delegated source hashes before dispatch.
 
-        Bind standard HTTP ownership, App quota and any pool slot atomically with STARTED.
+        Bind HTTP ownership, App quota and any pool slot atomically with STARTED.
+        Serialize unanchored callers against an explicit standalone claim of the same Run.
         Bodies and the input manifest stay in object storage; SQL retains the URI.
         Private continuation is omitted. This record proves prepared input, not
         provider receipt or comprehension, including attempts cancelled before dispatch.
         """
 
-        await require_run(self.db_session, payload.run_id)
+        if not (payload._standard_owner or payload.current_user_message_id or payload.task_id):
+            from nexuspilot_api.services.standard_ownership import require_composable_run
+
+            await require_composable_run(self.db_session, payload.run_id, lock_run=True)
+        else:
+            await require_run(self.db_session, payload.run_id)
         if payload.task_id:
             task = await require_task(self.db_session, payload.task_id)
             if task.run_id != payload.run_id:
@@ -1431,9 +1437,14 @@ class ModelInvocationService:
         *,
         progress: dict[str, Any] | None = None,
     ) -> None:
-        """Keep received drafts/accounting without declaring cancellation a known completion."""
+        """Keep drafts/accounting and let a one-shot lease classify a stop before dispatch."""
 
         attempt_id = model_attempt.attempt_id
+        if progress is None and self.db_session.info.get("standard_claim"):
+            # The cancellation watcher can stop us *before* the dispatch permit commits.
+            # Close the still-STARTED attempt with its lease in the same transaction, whether
+            # on normal teardown or after process loss. Do not guess based on Python timing.
+            return
         if progress is not None:
             durable_attempt = await self._reload_started_model_attempt(attempt_id)
             if durable_attempt is None:

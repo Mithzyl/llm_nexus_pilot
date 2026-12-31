@@ -1,10 +1,11 @@
-"""Own Run state for saved quick-response turns, outside individual model/tool rounds."""
+"""Own explicitly standalone generations and complete chat turns, not individual tool rounds."""
 
 import asyncio
 from collections.abc import AsyncIterator
-from contextlib import aclosing
+from contextlib import aclosing, asynccontextmanager
 
 from anyio import CancelScope
+from fastapi import HTTPException
 from nexuspilot_models.contracts import StreamEvent, StreamEventType
 from sqlalchemy import exists, select, update
 
@@ -13,11 +14,78 @@ from nexuspilot_api.models import LlmAgentWorkflowExecution, LlmMessage, LlmRun,
 from nexuspilot_api.models.base import utc_now
 from nexuspilot_api.models.enums import MessageRole, RunStatus
 from nexuspilot_api.schemas.responses import ResponsesRequest, ResponsesResult
+from nexuspilot_api.services.default_model import resolve_response_model
 from nexuspilot_api.services.model_response_service import ModelInvocationService
 from nexuspilot_api.services.response_file_tool_service import (
     ResponseFileToolService,
     has_automatic_file_tools,
 )
+from nexuspilot_api.services.standard_ai import finish_request
+from nexuspilot_api.services.standard_ownership import (
+    claim_standalone_response,
+    standard_ownership,
+)
+
+
+@asynccontextmanager
+async def _standalone_call(service, payload):
+    """Claim before admission, then close every exit not already marked by a terminal result."""
+    db = service.db_session
+    await claim_standalone_response(db, payload)
+    async with standard_ownership(db, payload):
+        fallback = RunStatus.FAILED
+        try:
+            yield await resolve_response_model(db, service.registry, payload)
+        except (asyncio.CancelledError, GeneratorExit):
+            fallback = RunStatus.CANCELLED
+            raise
+        finally:
+            # A terminal commit consumes the claim, even if the HTTP send later fails.
+            if "standard_claim" in db.info:
+                await finish_request(db, payload.run_id, fallback)
+
+
+async def generate_standalone(service, payload):
+    """Return the normal Responses result only after this one-shot Run is closed."""
+    async with _standalone_call(service, payload) as resolved:
+        result = await service.generate(resolved, request_type="standalone_generation")
+        if result.tool_calls:
+            raise HTTPException(502, "Unexpected tool call in standalone generation")
+        await finish_request(service.db_session, payload.run_id, RunStatus.COMPLETED)
+        return result
+
+
+async def stream_standalone(service, payload, factory):
+    """Keep the authorized stream session alive after FastAPI releases request dependencies."""
+    async with factory(info=dict(service.db_session.info)) as db:
+        invocation = ModelInvocationService(
+            db_session=db,
+            registry=service.registry,
+            storage=service.storage,
+            settings=service.settings,
+            prices=service.prices,
+        )
+        async with (
+            _standalone_call(invocation, payload) as resolved,
+            aclosing(invocation.stream(resolved, request_type="standalone_stream")) as events,
+        ):
+            async for event in events:
+                if event.type == StreamEventType.TOOL_CALL_DELTA or (
+                    event.type == StreamEventType.COMPLETED
+                    and event.data["response"].get("tool_calls")
+                ):
+                    raise HTTPException(502, "Unexpected tool call in standalone generation")
+                if event.type in {StreamEventType.COMPLETED, StreamEventType.FAILED}:
+                    terminal = (
+                        RunStatus.COMPLETED
+                        if event.type == StreamEventType.COMPLETED
+                        else RunStatus.FAILED
+                    )
+                    await finish_request(db, payload.run_id, terminal)
+                    yield event
+                    return
+                yield event
+            raise HTTPException(502, "Standalone response ended without a terminal event")
 
 
 class ConversationResponseService:
@@ -54,9 +122,12 @@ class ConversationResponseService:
             from nexuspilot_api.models.quick_response import QuickResponseExecution
 
             claim = self.db.info["quick_response_claim"]
-            owned = await self.db.scalar(select(QuickResponseExecution.run_id).where(
-                QuickResponseExecution.response_execution_id == claim.execution_id,
-                QuickResponseExecution.run_id == payload.run_id))
+            owned = await self.db.scalar(
+                select(QuickResponseExecution.run_id).where(
+                    QuickResponseExecution.response_execution_id == claim.execution_id,
+                    QuickResponseExecution.run_id == payload.run_id,
+                )
+            )
             state = await self.db.scalar(
                 select(LlmRun.status).where(LlmRun.run_id == payload.run_id)
             )

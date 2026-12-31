@@ -56,6 +56,7 @@ async def run_page(db, *, source=None, status=None, run_id=None, offset=0, limit
         (RunApiAccess.interface == "standard", "standard"),
         (RunApiAccess.interface == "ecosystem", "app"),
         (RunApplicationContext.run_id.is_not(None), "app"),
+        (StandardExecution.entry_point == "standalone", "standalone"),
         (Workflow.run_id.is_not(None), "agent"),
         (Quick.run_id.is_not(None), "quick"),
         else_="other",

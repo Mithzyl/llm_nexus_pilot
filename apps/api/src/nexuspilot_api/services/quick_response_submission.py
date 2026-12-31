@@ -53,7 +53,8 @@ async def accept_quick_response(db, storage, owner, payload, *, registry=None):
     )
     if run is None:
         raise ResourceNotFoundError("Run")
-    request = payload.model_dump(mode="json", exclude={"stream"})
+    # Anchored turns never choose a standalone lifecycle. Keep pre-0058 replay identity exact.
+    request = payload.model_dump(mode="json", exclude={"stream", "run_lifecycle"})
     existing = await db.scalar(
         select(QuickResponseExecution).where(
             or_(

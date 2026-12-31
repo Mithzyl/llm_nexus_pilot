@@ -52,6 +52,13 @@ class ResponsesRequest(BaseModel):
     _retry_deadlines: tuple[float, float | None] | None = PrivateAttr(default=None)
 
     run_id: str
+    run_lifecycle: Literal["standalone", "caller_managed"] | None = Field(
+        default=None,
+        description=(
+            "Use standalone for one sessionless generation on a fresh Run, or caller_managed "
+            "for an unanchored step. Omit to preserve existing chat and multi-step behavior."
+        ),
+    )
     current_user_message_id: str | None = Field(default=None, min_length=1, max_length=36)
     append_input_to_context: bool = False
     task_id: str | None = None
@@ -102,7 +109,7 @@ class ResponsesRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_input(self) -> "ResponsesRequest":
-        """Normalize only unqualified aliases, keeping explicit gateway model names untouched."""
+        """Normalize aliases and reject lifecycle overrides of chat or tool-owned execution."""
 
         if self.provider is None:
             self.model = canonical_platform_model(self.model)
@@ -112,6 +119,19 @@ class ResponsesRequest(BaseModel):
             raise ValueError("input cannot be empty")
         if isinstance(self.input, list) and not self.input:
             raise ValueError("input cannot be empty")
+        if self.run_lifecycle and self.current_user_message_id:
+            raise ValueError("Conversation turns already own their Run lifecycle")
+        if self.run_lifecycle == "standalone" and (
+            self.task_id is not None
+            or self.tools
+            or self.continuation_from_attempt_id is not None
+            or self.append_input_to_context
+            or (
+                isinstance(self.input, list)
+                and any(m.role == MessageRole.TOOL or m.tool_calls for m in self.input)
+            )
+        ):
+            raise ValueError("Standalone generation cannot own a task or continue a tool loop")
         if self.json_object_output and self.output_schema is not None:
             raise ValueError("json_object_output cannot be combined with output_schema")
         if (

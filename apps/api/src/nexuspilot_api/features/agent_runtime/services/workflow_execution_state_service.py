@@ -69,6 +69,7 @@ from nexuspilot_api.models import (
 from nexuspilot_api.models.base import utc_now
 from nexuspilot_api.schemas.sessions import GeneratedAssistantMessageCreate
 from nexuspilot_api.services.session_service import create_message
+from nexuspilot_api.services.standard_ownership import require_composable_run
 
 EventSink = Callable[[AgentWorkflowEventRead], Awaitable[None]]
 logger = logging.getLogger(__name__)
@@ -132,7 +133,7 @@ class WorkflowExecutionStateService:
         *,
         validate_new_workflow: Callable[[], Awaitable[AgentWorkflowCreate]] | None = None,
     ) -> tuple[LlmAgentWorkflowExecution, bool]:
-        """Validate Run state and atomically create or replay one workflow fact.
+        """Create or replay a workflow without taking over a single HTTP execution.
 
         The optional validator runs only for a genuinely new workflow, after Run
         and idempotency checks but before any workflow, event, or billable fact is
@@ -178,6 +179,7 @@ class WorkflowExecutionStateService:
             raise ResourceConflictError(
                 f"Cannot start an Agent workflow for run in {run.status.value} status"
             )
+        await require_composable_run(self.db_session, run_id)
         if validate_new_workflow is not None:
             payload = await validate_new_workflow()
         if payload.application_response_mode == "caller_processed":

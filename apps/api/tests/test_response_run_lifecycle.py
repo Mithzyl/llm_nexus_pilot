@@ -4,6 +4,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from conftest import fake_provider_registry
 from nexuspilot_models.contracts import StreamEvent, StreamEventType
 from sqlalchemy import select
 from test_api import create_test_run
@@ -21,7 +22,7 @@ from nexuspilot_api.services.response_run_lifecycle import ConversationResponseS
 async def test_quick_response_run_terminal_state(
     client, test_database_session_factory, outcome, streaming
 ):
-    """Finalize the entire SSE response, including cancellation and premature termination."""
+    """Exercise chat termination through the current router using only a local model registry."""
     run = await create_test_run(client)
     async with test_database_session_factory() as db:
         message = LlmMessage(
@@ -65,7 +66,9 @@ async def test_quick_response_run_terminal_state(
                 raise RuntimeError("fixture failure")
             return SimpleNamespace(output_text="fixture answer")
 
-        service = SimpleNamespace(db_session=db, stream=stream, generate=generate)
+        service = SimpleNamespace(
+            db_session=db, registry=fake_provider_registry(), stream=stream, generate=generate
+        )
         try:
             response = await post_response(payload, service)
             if streaming:

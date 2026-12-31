@@ -3,6 +3,7 @@ import { type Page, Pager, Pending, pageSize, quantity, reason, time, useReport 
 import styles from "./operations.module.css";
 
 const origins: Record<string, string> = {
+  standalone: "独立生成",
   standard: "标准 API", quick: "快速回复", agent: "Agent", app: "应用工作流", other: "其他",
 };
 const states: Record<string, string> = {
@@ -38,7 +39,7 @@ function duration(ms: number | null) {
 }
 
 /** Use the stored route and call IDs; never infer replays from a count alone. */
-function RunDetails({ id, revision }: { id: string; revision: number }) {
+export function RunDetails({ id, revision }: { id: string; revision: number }) {
   const [offset, setOffset] = useState(0);
   const report = useReport<Detail>("runs/" + id + "?offset=" + offset, revision);
   const data = report.data;

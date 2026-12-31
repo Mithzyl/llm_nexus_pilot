@@ -1,14 +1,20 @@
 """Provider-neutral model Responses controller."""
 
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Response
 from fastapi.responses import StreamingResponse
+from nexuspilot_models.contracts import StreamEvent, StreamEventType
 
 from nexuspilot_api.core.dependencies import ModelInvocationServiceDependency
 from nexuspilot_api.infrastructure.database import get_database_session_factory
-from nexuspilot_api.routers.common import DatabaseSessionDependency, ObjectStorageDependency
+from nexuspilot_api.routers.common import (
+    ClosingStream,
+    DatabaseSessionDependency,
+    ObjectStorageDependency,
+)
 from nexuspilot_api.schemas.responses import (
     QuickResponseProgress,
     ResponsesRequest,
@@ -16,9 +22,18 @@ from nexuspilot_api.schemas.responses import (
 )
 from nexuspilot_api.services.default_model import resolve_response_model
 from nexuspilot_api.services.quick_response_observer import read_quick_progress
-from nexuspilot_api.services.response_run_lifecycle import ConversationResponseService
+from nexuspilot_api.services.response_run_lifecycle import (
+    ConversationResponseService,
+    generate_standalone,
+    stream_standalone,
+)
 
 router = APIRouter(tags=["responses"])
+
+
+def _frame(event: StreamEvent) -> str:
+    """Use the same Responses wire format for standalone and existing SSE callers."""
+    return f"id: {event.sequence}\nevent: {event.type.value}\ndata: {event.model_dump_json()}\n\n"
 
 
 @router.get("/runs/{run_id}/quick-response/events")
@@ -41,7 +56,43 @@ async def post_response(
     service: ModelInvocationServiceDependency,
     factory: Annotated[Any, Depends(get_database_session_factory)] = None,
 ) -> ResponsesResult | StreamingResponse:
-    """Pin the default before inline execution or on first durable admission, never on replay."""
+    """Keep standalone ownership separate from durable turns and caller-managed steps."""
+
+    if payload.run_lifecycle == "standalone":
+        if not payload.stream:
+            return await generate_standalone(service, payload)
+        events = stream_standalone(service, payload, factory)
+        first = await anext(events)  # Reject invalid ownership before sending HTTP 200.
+
+        async def standalone_frames():
+            """Close on disconnect and report post-header failures without upstream details."""
+            async with aclosing(events):
+                last = first
+                yield _frame(first)
+                try:
+                    async for last in events:
+                        yield _frame(last)
+                except Exception:
+                    yield _frame(
+                        StreamEvent(
+                            type=StreamEventType.FAILED,
+                            sequence=last.sequence + 1,
+                            run_id=payload.run_id,
+                            data={
+                                "error": {
+                                    "type": "response_interrupted",
+                                    "message": "Standalone response interrupted.",
+                                }
+                            },
+                        )
+                    )
+
+        return ClosingStream(
+            standalone_frames(),
+            source=events,
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     if (
         payload.stream
@@ -83,8 +134,7 @@ async def post_response(
             async for event in observe_quick_response(
                 factory, service.storage, owner, accepted.response_execution_id
             ):
-                yield (f"id: {event.sequence}\nevent: {event.type.value}\n"
-                       f"data: {event.model_dump_json()}\n\n")
+                yield _frame(event)
 
         return StreamingResponse(
             durable_events(),
@@ -101,8 +151,7 @@ async def post_response(
         """Serialize provider-neutral stream events using the SSE wire format."""
 
         async for event in service.stream(payload):
-            data = event.model_dump_json()
-            yield (f"id: {event.sequence}\nevent: {event.type.value}\ndata: {data}\n\n")
+            yield _frame(event)
 
     return StreamingResponse(
         event_source(),

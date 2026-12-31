@@ -18,6 +18,11 @@ from nexuspilot_api.services.model_pool_service import (
     read_model_pool,
     update_model_pool,
 )
+from nexuspilot_api.services.pending_run_preview import (
+    PreviewCategory,
+    PreviewDecision,
+    pending_run_preview,
+)
 from nexuspilot_api.services.platform_operations import application_page, overview, pool_diagnostics
 from nexuspilot_api.services.run_diagnostics import run_details, run_page
 
@@ -155,11 +160,34 @@ async def change_member(
     )
 
 
+@router.get("/pending-run-preview")
+async def preview(
+    operator: Operator,
+    db: DatabaseSessionDependency,
+    category: PreviewCategory | None = None,
+    decision: PreviewDecision | None = None,
+    run_id: Annotated[str | None, Query(min_length=1, max_length=36)] = None,
+    min_age_hours: Annotated[int, Query(ge=1, le=87600)] = 24,
+    offset: Offset = 0,
+    limit: Limit = 20,
+):
+    """Read historical Run evidence; this endpoint has no apply or replay mode."""
+    return await pending_run_preview(
+        db,
+        category=category,
+        decision=decision,
+        run_id=run_id,
+        min_age_hours=min_age_hours,
+        offset=offset,
+        limit=limit,
+    )
+
+
 @router.get("/runs")
 async def runs(
     operator: Operator,
     db: DatabaseSessionDependency,
-    source: Literal["quick", "agent", "app", "standard", "other"] | None = None,
+    source: Literal["quick", "agent", "app", "standard", "standalone", "other"] | None = None,
     status: Literal[
         "pending",
         "running",

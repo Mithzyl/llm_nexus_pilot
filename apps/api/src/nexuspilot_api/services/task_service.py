@@ -30,6 +30,7 @@ from nexuspilot_api.models.base import utc_now
 from nexuspilot_api.schemas.pagination import CursorPage
 from nexuspilot_api.schemas.tasks import TaskCreate, TaskRetryRead, TaskSummary
 from nexuspilot_api.services.lookups import require_run
+from nexuspilot_api.services.standard_ownership import require_composable_run
 
 
 @dataclass(frozen=True)
@@ -41,7 +42,7 @@ class TaskDatabasePage:
 
 
 async def create_task(db_session: AsyncSession, run_id: str, payload: TaskCreate) -> LlmTask:
-    """Create a task after confirming its parent and dependencies belong to the run."""
+    """Attach a task only to a composable Run with same-Run dependencies."""
 
     run = await db_session.scalar(
         select(LlmRun).where(LlmRun.run_id == run_id).with_for_update()
@@ -50,6 +51,7 @@ async def create_task(db_session: AsyncSession, run_id: str, payload: TaskCreate
         raise ResourceNotFoundError("Run")
     if run.status not in {RunStatus.PENDING, RunStatus.RUNNING}:
         raise ResourceConflictError(f"Cannot create a task for run in {run.status.value} status")
+    await require_composable_run(db_session, run_id)
     related_ids = set(payload.depends_on_task_ids)
     if payload.parent_task_id:
         related_ids.add(payload.parent_task_id)

@@ -73,6 +73,7 @@ OPERATIONS_ROUTES = frozenset({
     ("PATCH", "/me/operations/pools/{pool_id}"),
     ("GET", "/me/operations/applications"),
     ("GET", "/me/operations/runs"),
+    ("GET", "/me/operations/pending-run-preview"),
     ("GET", "/me/operations/runs/{run_id}"),
 })
 BROWSER_KEY_ROUTES = frozenset(

@@ -3,13 +3,17 @@ import test from "node:test";
 
 import { isAllowedProxyRoute } from "../lib/proxy-policy";
 
-/** Operator reads and member edits must not turn the proxy into an internal admin tunnel. */
+/** Diagnostics and repair preview are GET only; only the existing pool operation may write. */
 test("operations pages have explicit paths, verbs and identifiers", () => {
   const prefix = ["me", "operations"];
-  for (const tail of ["access","overview","pools","applications","runs"]) {
+  for (const tail of ["access","overview","pools","applications","runs","pending-run-preview"]) {
     assert.ok(isAllowedProxyRoute("GET", [...prefix, tail]));
     assert.equal(isAllowedProxyRoute("POST", [...prefix, tail]), false);
   }
+  for (const method of ["PATCH", "PUT", "DELETE"]) {
+    assert.equal(isAllowedProxyRoute(method, [...prefix, "pending-run-preview"]), false);
+  }
+  assert.equal(isAllowedProxyRoute("POST", [...prefix, "pending-run-preview", "apply"]), false);
   assert.ok(isAllowedProxyRoute("PATCH", [...prefix, "pools", "work-test"]));
   assert.ok(isAllowedProxyRoute("GET", [...prefix, "runs", "00000000-0000-4000-b000-000000000001"]));
   assert.equal(isAllowedProxyRoute("GET", ["internal","model-pools"]), false);

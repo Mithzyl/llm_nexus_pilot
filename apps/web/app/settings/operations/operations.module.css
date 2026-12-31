@@ -43,6 +43,11 @@
 .tabs [aria-pressed="true"] { color: var(--text); font-weight: 620; box-shadow: inset 0 -2px var(--text); }
 .filters { margin-bottom: 14px; }
 .filters input { flex: 1; }
+.root section > .filters { margin-top: 16px; }
+.decisions { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 12px; }
+.decisions button { border: 0; color: var(--muted); padding-inline: 8px; }
+.decisions button[aria-pressed="true"] { color: var(--text); background: var(--soft); font-weight: 620; }
+.root .detail + .detail { padding-top: 0; }
 .pager { justify-content: flex-end; margin-top: 16px; }
 .columns, .root .run, .memberRow, .attempt {
   display: grid;
@@ -88,6 +93,9 @@
   .tabs { gap: 16px; }
 }
 @media (max-width: 550px) {
+  .tabs { gap: 6px 12px; }
+  .tabs button { padding-inline: 0; font-size: 14px; }
+  .decisions { gap: 4px; }
   .metrics { grid-template-columns: repeat(2, 1fr); gap: 10px; }
   .metrics dd { font-size: 20px; }
   .root .run small { display: block; margin: 0; }

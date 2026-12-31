@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { WorkspaceShell } from "../../../components/workspace/WorkspaceShell";
 import { Applications, Pools } from "./Resources";
+import { PendingRunPreview } from "./PendingRunPreview";
 import { RunList } from "./RunList";
 import { Pending, quantity, time, useReport } from "./reports";
 import styles from "./operations.module.css";
@@ -11,9 +12,10 @@ import styles from "./operations.module.css";
 type Overview = {
   observed_at: string; environment: string; backend: string; worker_count: number;
   worker_last_seen: string | null; worker_window_seconds: number; default_pool: string | null;
-  queued: number; running: number; active_calls: number; unknown_calls: number; expired_standard: number;
+  queued: number; running: number; active_calls: number; unknown_calls: number;
+  expired_standard: number; expired_standalone: number;
 };
-const sections = { runs: "调用记录", pools: "模型池", apps: "应用与额度" };
+const sections = { runs: "调用记录", preview: "历史预览", pools: "模型池", apps: "应用与额度" };
 
 /** Show database samples, not a promise of provider or Worker availability. */
 function OverviewStrip({ revision }: { revision: number }) {
@@ -37,6 +39,7 @@ function OverviewStrip({ revision }: { revision: number }) {
     </dl>
     <p className={styles.muted}>最近心跳：{time(data.worker_last_seen)}（{data.worker_window_seconds} 秒内计为在线）
       {data.expired_standard > 0 && <span className={styles.warn}> · {data.expired_standard} 个标准请求待收尾</span>}
+      {data.expired_standalone > 0 && <span className={styles.warn}> · {data.expired_standalone} 个独立生成待收尾</span>}
     </p>
   </>;
 }
@@ -70,6 +73,7 @@ export default function OperationsPage() {
                 {sections[key]}</button>)}
           </nav>
           {section === "runs" ? <RunList revision={revision} /> :
+            section === "preview" ? <PendingRunPreview revision={revision} /> :
             section === "pools" ? <Pools revision={revision} /> : <Applications revision={revision} />}
         </>}
     </div>

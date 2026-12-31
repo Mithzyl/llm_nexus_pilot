@@ -1,4 +1,4 @@
-"""Single-owner standard AI calls. Losing the lease permits accounting, never redispatch."""
+"""Single-owner HTTP calls. Losing the lease permits accounting, never redispatch."""
 
 import asyncio
 import logging
@@ -6,32 +6,96 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import exists, func, select, update
+from sqlalchemy import and_, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from nexuspilot_api.core.errors import ResourceConflictError, ResourceNotFoundError
+from nexuspilot_api.features.identity.models.applications import RunApplicationContext
 from nexuspilot_api.features.identity.models.platform_access import RunApiAccess
 from nexuspilot_api.models import (
     AttemptStatus,
+    LlmAgentWorkflowExecution,
+    LlmMessage,
     LlmModelAttempt,
     LlmRun,
     LlmRunModelRoute,
+    LlmTask,
     RunStatus,
 )
 from nexuspilot_api.models.base import new_id, utc_now
 from nexuspilot_api.models.operations import StandardExecution as Lease
+from nexuspilot_api.models.quick_response import QuickResponseExecution
 
 LEASE_SECONDS = 60
 RENEW_SECONDS = 10
 logger = logging.getLogger(__name__)
 
 
-async def register_standard_execution(db, payload):
-    """Persist an unguessable owner in the Run transaction, never in the public request."""
+def _standalone_scope():
+    """Admit only non-conversation Runs outside standard, App and orchestrated execution."""
+    return and_(
+        LlmRun.session_id.is_(None),
+        LlmRun.run_type != "standard_ai",
+        ~exists().where(RunApiAccess.run_id == LlmRun.run_id, RunApiAccess.interface != "personal"),
+        *(
+            ~exists().where(model.run_id == LlmRun.run_id)
+            for model in (
+                RunApplicationContext,
+                LlmAgentWorkflowExecution,
+                QuickResponseExecution,
+                LlmTask,
+                LlmMessage,
+            )
+        ),
+    )
+
+
+async def claim_standalone_response(db, payload):
+    """Atomically claim an unused Run before routing, independently of its business label."""
+    run_id = payload.run_id
+    owner = db.info.get("authorized_user_id")
+    statement = update(LlmRun).where(
+        LlmRun.run_id == run_id,
+        LlmRun.status == RunStatus.PENDING,
+        LlmRun.started_at.is_(None),
+        LlmRun.completed_at.is_(None),
+        _standalone_scope(),
+        ~exists().where(LlmModelAttempt.run_id == LlmRun.run_id),
+        ~exists().where(LlmRunModelRoute.run_id == LlmRun.run_id),
+        ~exists().where(Lease.run_id == LlmRun.run_id),
+    )
+    if owner:
+        statement = statement.where(LlmRun.user_id == owner)
+    claimed = await db.execute(
+        statement.values(status=RunStatus.RUNNING, started_at=utc_now()).execution_options(
+            synchronize_session=False
+        )
+    )
+    if claimed.rowcount != 1:
+        await db.rollback()
+        raise ResourceConflictError("Standalone generation requires a fresh, sessionless Run")
+    await register_standard_execution(db, payload, entry_point="standalone")
+    await db.commit()
+
+
+async def require_composable_run(db, run_id, *, lock_run=False):
+    """Serialize competing writers with admission; closed one-shot Runs stay non-reusable."""
+    if lock_run and not await db.scalar(
+        select(LlmRun.run_id).where(LlmRun.run_id == run_id).with_for_update()
+    ):
+        raise ResourceNotFoundError("Run")
+    if await db.scalar(select(Lease.run_id).where(Lease.run_id == run_id).with_for_update()):
+        raise ResourceConflictError("Run belongs to a single HTTP execution")
+
+
+async def register_standard_execution(db, payload, *, entry_point="standard"):
+    """Persist the server-selected origin and a private owner in the Run transaction."""
     now = await db.scalar(select(func.current_timestamp()))
     payload._standard_owner = new_id()
     db.add(
         Lease(
             run_id=payload.run_id,
+            entry_point=entry_point,
             owner=payload._standard_owner,
             expires_at=now + timedelta(seconds=LEASE_SECONDS),
         )
@@ -83,7 +147,7 @@ async def bind_standard_attempt(db, payload, attempt_id):
 
 
 async def permit_standard_dispatch(db, attempt_id):
-    """Fence the dispatch after all preflight waits; commit before entering provider code."""
+    """Issue a dispatch permit only while both the lease and parent Run are live."""
     if not attempt_id:
         raise HTTPException(503, "Standard attempt ID required")
     changed = await db.execute(
@@ -92,11 +156,19 @@ async def permit_standard_dispatch(db, attempt_id):
             *live(*db.info["standard_claim"]),
             Lease.attempt_id == attempt_id,
             Lease.dispatch_permitted.is_(False),
+            exists().where(LlmRun.run_id == Lease.run_id, LlmRun.status == RunStatus.RUNNING),
         )
         .values(dispatch_permitted=True)
         .execution_options(synchronize_session=False)
     )
     if changed.rowcount != 1:
+        state = await db.scalar(
+            select(LlmRun.status)
+            .where(LlmRun.run_id == db.info["standard_claim"][0])
+            .with_for_update()
+        )
+        if state in {RunStatus.CANCELLED, RunStatus.CANCEL_REQUESTED}:
+            raise asyncio.CancelledError()
         raise HTTPException(503, "Standard dispatch permission expired")
     await db.commit()
 
@@ -141,7 +213,7 @@ async def standard_ownership(db, payload):
 
 
 async def close_standard_execution(db, run_id, *, status=None):
-    """Atomically finish a live caller or fence an expired one. No agent or legacy takeover.
+    """Finish one HTTP execution; a failed lease never permits taking over a legacy Run.
 
     A saved provider response does not prove that a validated public result was delivered.
     Preserve that attempt and fail the interrupted HTTP Run without replaying anything.
@@ -152,8 +224,19 @@ async def close_standard_execution(db, run_id, *, status=None):
             Lease.run_id == run_id,
             Lease.closed_at.is_(None),
             Lease.expires_at <= func.current_timestamp(),
-            exists().where(RunApiAccess.run_id == run_id, RunApiAccess.interface == "standard"),
-            exists().where(LlmRun.run_id == run_id, LlmRun.run_type == "standard_ai"),
+            or_(
+                and_(
+                    Lease.entry_point == "standard",
+                    exists().where(
+                        RunApiAccess.run_id == run_id, RunApiAccess.interface == "standard"
+                    ),
+                    exists().where(LlmRun.run_id == run_id, LlmRun.run_type == "standard_ai"),
+                ),
+                and_(
+                    Lease.entry_point == "standalone",
+                    exists().where(LlmRun.run_id == run_id, _standalone_scope()),
+                ),
+            ),
         )
     else:
         claim = db.info.pop("standard_claim")
@@ -181,7 +264,9 @@ async def close_standard_execution(db, run_id, *, status=None):
                 LlmModelAttempt.run_id == run_id,
                 LlmModelAttempt.task_id.is_(None),
                 LlmModelAttempt.request_type.in_(
-                    ["standard_chat", "standard_stream", "standard_memory"]
+                    ("standalone_generation", "standalone_stream")
+                    if lease.entry_point == "standalone"
+                    else ("standard_chat", "standard_stream", "standard_memory")
                 ),
                 LlmModelAttempt.status == AttemptStatus.STARTED,
             )
@@ -201,7 +286,7 @@ async def close_standard_execution(db, run_id, *, status=None):
             if count
             else "after_attempt"
         )
-    await db.execute(
+    published = await db.execute(
         update(LlmRun)
         .where(LlmRun.run_id == run_id, LlmRun.status == RunStatus.RUNNING)
         .values(status=status or RunStatus.FAILED, completed_at=utc_now())
@@ -212,6 +297,9 @@ async def close_standard_execution(db, run_id, *, status=None):
         .values(status=RunStatus.CANCELLED, completed_at=utc_now())
     )
     await db.commit()
+    if status == RunStatus.COMPLETED and published.rowcount != 1:
+        # A stop can win after provider accounting but before the next cancellation poll.
+        raise HTTPException(409, "Run was stopped before it could publish a response")
     return count
 
 

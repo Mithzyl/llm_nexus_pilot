@@ -67,6 +67,13 @@ async def overview(db):
         ),
         "expired_standard": await count(
             StandardExecution,
+            StandardExecution.entry_point == "standard",
+            StandardExecution.closed_at.is_(None),
+            StandardExecution.expires_at <= now,
+        ),
+        "expired_standalone": await count(
+            StandardExecution,
+            StandardExecution.entry_point == "standalone",
             StandardExecution.closed_at.is_(None),
             StandardExecution.expires_at <= now,
         ),

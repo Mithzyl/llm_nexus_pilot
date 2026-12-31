@@ -15,6 +15,7 @@ const ALLOWED_ROUTES: readonly AllowedRoute[] = [
   { method: "GET", pattern: ["me", "operations", "overview"] },
   { method: "GET", pattern: ["me", "operations", "applications"] },
   { method: "GET", pattern: ["me", "operations", "runs"] },
+  { method: "GET", pattern: ["me", "operations", "pending-run-preview"] },
   { method: "GET", pattern: ["me", "operations", "runs", ":key"] },
   { method: "GET", pattern: ["me", "operations", "pools"] },
   { method: "GET", pattern: ["me", "operations", "pools", ":pool"] },
